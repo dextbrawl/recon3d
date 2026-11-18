@@ -23,9 +23,10 @@ La reducción a 21 puntos clave, la asignación de escala métrica real, la dens
      - $+Y$: hacia abajo.
      - $+Z$: hacia adelante (profundidad en la dirección del eje óptico).
    - **Poses de cámara**: Convención Mundo a Cámara $T_{w \to c} = [R \mid t]$, con centros de cámara en el mundo $C = -R^T t$.
-   - **Matriz de transformación a convención robótica / drones (ROS ENU / REP 103)**:
-     Para los sistemas que requieran $+X$ adelante, $+Y$ izquierda, $+Z$ arriba, se documenta la matriz de rotación ortogonal fija de conversión:
-     $$X_{\text{ROS}} = R_{\text{vision} \to \text{ROS}} X_{\text{vision}}, \quad R_{\text{vision} \to \text{ROS}} = \begin{bmatrix} 0 & 0 & 1 \\ -1 & 0 & 0 \\ 0 & -1 & 0 \end{bmatrix}$$
+   - **Matriz de transformación a convención de cuerpo robótico (REP 103 / body frame)**:
+     Para los sistemas que requieran coordenadas en convención de cuerpo (+X adelante, +Y izquierda, +Z arriba relativo a la orientación inicial de la cámara 0), se documenta la matriz de rotación ortogonal fija de conversión:
+     $$X_{\text{body}} = R_{\text{vision} \to \text{body}} X_{\text{vision}}, \quad R_{\text{vision} \to \text{body}} = \begin{bmatrix} 0 & 0 & 1 \\ -1 & 0 & 0 \\ 0 & -1 & 0 \end{bmatrix}$$
+     *Nota técnica*: Esta transformación define un marco de cuerpo (REP 103 `base_link`), no un marco geográfico de navegación ENU (*East-North-Up*). El eje +Z resultante («arriba») es estrictamente el eje -Y de la cámara 0; no coincide con la vertical de la gravedad física a menos que la cámara 0 estuviese perfectamente nivelada en la captura. `recon3d` no asume gravedad ni realiza nivelación inercial.
 
 3. **Tratamiento y documentación de la escala**:
    - La nube se entrega en **escala relativa arbitraria** ($\|t_{0 \to 1}\| = 1.0$).
