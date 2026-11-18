@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.venv/
+
+# Testing & Linting
+.pytest_cache/
+.ruff_cache/
+
+# OS & Editors
+.DS_Store
+.idea/
+.vscode/
+
+# Project data & generated artifacts
+data/*
+!data/.gitkeep
+output/
+*.mp4
+*.mov
+*.ply
+*.npy
