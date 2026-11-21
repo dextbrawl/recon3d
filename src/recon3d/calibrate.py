@@ -4,8 +4,10 @@ Conventions (ADR-0005): public arrays are (N, 2) pixels and (N, 3) world points;
 legacy float32 / (N, 1, 2) layouts stay inside this module's private helpers.
 """
 
+import json
 from collections.abc import Sequence
 from dataclasses import dataclass
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -27,12 +29,15 @@ class CalibrationResult:
         D: (5,) float64 distortion coefficients (k1, k2, p1, p2, k3).
         rmse: RMS reprojection error in pixels over all views used.
         num_views_used: number of views that entered the solver.
+        image_size: (width, height) in pixels the calibration was computed at. K is only
+            valid for frames of exactly this resolution.
     """
 
     K: np.ndarray
     D: np.ndarray
     rmse: float
     num_views_used: int
+    image_size: tuple[int, int]
 
 
 def calibrate_from_correspondences(
@@ -62,6 +67,7 @@ def calibrate_from_correspondences(
         D=np.asarray(D, dtype=np.float64).ravel()[:5],
         rmse=float(rms),
         num_views_used=len(obj),
+        image_size=(int(image_size[0]), int(image_size[1])),
     )
 
 
@@ -121,3 +127,38 @@ def board_object_points(pattern_size: tuple[int, int], square_size: float) -> np
     cols, rows = pattern_size
     grid = np.mgrid[0:cols, 0:rows].T.reshape(-1, 2).astype(np.float64)
     return np.column_stack([grid * square_size, np.zeros(len(grid))])
+
+
+def save_calibration(result: CalibrationResult, path: str | Path) -> Path:
+    """Writes a calibration to JSON: K (3x3), D (5), rmse, num_views_used, image_size.
+
+    Python's JSON float repr round-trips float64 exactly, so `load_calibration` gives back
+    bit-identical K and D.
+    """
+    path = Path(path)
+    data = {
+        "image_size": list(result.image_size),
+        "K": result.K.tolist(),
+        "D": result.D.tolist(),
+        "rmse": result.rmse,
+        "num_views_used": result.num_views_used,
+    }
+    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    return path
+
+
+def load_calibration(path: str | Path) -> CalibrationResult:
+    """Reads a calibration JSON written by `save_calibration`."""
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    K = np.asarray(data["K"], dtype=np.float64)
+    D = np.asarray(data["D"], dtype=np.float64).ravel()
+    if K.shape != (3, 3) or D.shape != (5,):
+        raise ValueError(f"Invalid calibration file: K {K.shape}, D {D.shape}")
+    width, height = data["image_size"]
+    return CalibrationResult(
+        K=K,
+        D=D,
+        rmse=float(data["rmse"]),
+        num_views_used=int(data["num_views_used"]),
+        image_size=(int(width), int(height)),
+    )

@@ -8,6 +8,8 @@ from recon3d.calibrate import (
     calibrate_from_correspondences,
     calibrate_from_images,
     detect_chessboard_corners,
+    load_calibration,
+    save_calibration,
 )
 from recon3d.sfm import CameraPose
 
@@ -141,3 +143,21 @@ def test_too_few_valid_views_raises_calibration_error():
         calibrate_from_images([noise, *good], PATTERN, SQUARE)
     with pytest.raises(CalibrationError):
         calibrate_from_images([], PATTERN, SQUARE)
+
+
+def test_calibration_json_round_trip_keeps_values_and_resolution(tmp_path):
+    """Saved calibration reloads bit-exact, and records the resolution K is valid for."""
+    obj_list, img_list = synthetic_views(num_views=12)
+    result = calibrate_from_correspondences(obj_list, img_list, IMAGE_SIZE)
+    path = tmp_path / "calibration.json"
+
+    save_calibration(result, path)
+    loaded = load_calibration(path)
+
+    assert loaded.image_size == IMAGE_SIZE
+    assert loaded.K.shape == (3, 3) and loaded.K.dtype == np.float64
+    assert loaded.D.shape == (5,) and loaded.D.dtype == np.float64
+    np.testing.assert_array_equal(loaded.K, result.K)
+    np.testing.assert_array_equal(loaded.D, result.D)
+    assert loaded.rmse == result.rmse
+    assert loaded.num_views_used == result.num_views_used
