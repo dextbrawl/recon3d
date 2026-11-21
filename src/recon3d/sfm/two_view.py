@@ -14,6 +14,92 @@ def enforce_so3(R: np.ndarray) -> np.ndarray:
     return r_orth
 
 
+def decompose_essential_matrix_candidates(E: np.ndarray) -> list[tuple[np.ndarray, np.ndarray]]:
+    """Decomposes E = [t]_x R into its 4 candidate poses [R | t] for camera 1.
+
+    E determines R up to a twisted-pair ambiguity (R1 or R2) and t up to sign, giving
+    the combinations (R1, t), (R1, -t), (R2, t), (R2, -t). Only one of them places the
+    scene in front of both cameras; `evaluate_pose_chirality` selects it.
+
+    Returns:
+        List of 4 (R, t) tuples with R in SO(3) (3, 3) and unit-norm t (3,).
+    """
+    e_mat = np.asarray(E, dtype=np.float64)
+    if e_mat.shape != (3, 3):
+        raise ValueError(f"E must have shape (3, 3), got {e_mat.shape}")
+
+    R1, R2, t = cv2.decomposeEssentialMat(e_mat)
+    R1, R2 = enforce_so3(R1), enforce_so3(R2)
+    t = t.ravel() / np.linalg.norm(t)
+    return [(R1, t), (R1, -t), (R2, t), (R2, -t)]
+
+
+def _triangulate(
+    R: np.ndarray, t: np.ndarray, pts0: np.ndarray, pts1: np.ndarray, K: np.ndarray
+) -> np.ndarray:
+    """Linear (DLT) triangulation with camera 0 at [I | 0] and camera 1 at [R | t].
+
+    Returns (N, 3) world points; isolates OpenCV's (2, N) / homogeneous (4, N) layout.
+    """
+    P0 = K @ np.hstack([np.eye(3), np.zeros((3, 1))])
+    P1 = K @ np.hstack([R, t.reshape(3, 1)])
+    pts4d = cv2.triangulatePoints(P0, P1, pts0.T, pts1.T)
+    return (pts4d[:3, :] / pts4d[3, :]).T
+
+
+def evaluate_pose_chirality(
+    R: np.ndarray,
+    t: np.ndarray,
+    points0: np.ndarray,
+    points1: np.ndarray,
+    K: np.ndarray,
+) -> tuple[int, np.ndarray]:
+    """Counts how many triangulated points lie in front of both cameras (Z > 0).
+
+    Args:
+        R, t: Candidate pose of camera 1 (camera 0 fixed at [I | 0]).
+        points0, points1: (N, 2) pixel correspondences.
+        K: (3, 3) intrinsic matrix.
+
+    Returns:
+        (count, mask): number of points with positive depth in both cameras and the
+        (N,) boolean mask identifying them.
+    """
+    pts0 = np.asarray(points0, dtype=np.float64)
+    pts1 = np.asarray(points1, dtype=np.float64)
+    r_mat = np.asarray(R, dtype=np.float64)
+    t_vec = np.asarray(t, dtype=np.float64).ravel()
+    k_mat = np.asarray(K, dtype=np.float64)
+
+    points_3d = _triangulate(r_mat, t_vec, pts0, pts1, k_mat)
+    z0 = points_3d[:, 2]
+    z1 = (points_3d @ r_mat.T + t_vec)[:, 2]
+    mask = (z0 > 0.0) & (z1 > 0.0)
+    return int(mask.sum()), mask
+
+
+def _eight_point_essential(pts0: np.ndarray, pts1: np.ndarray, K: np.ndarray) -> np.ndarray:
+    """Linear least-squares estimate of E from >= 8 inlier correspondences (float64).
+
+    Each correspondence in normalized coordinates x = K^-1 [u, v, 1]^T gives one linear
+    equation x1^T E x0 = 0 in the 9 entries of E. The SVD null vector of the stacked
+    system is the least-squares solution, which is then projected onto the essential
+    manifold (singular values (1, 1, 0)).
+
+    Used after robust inlier classification because OpenCV's USAC paths refine in single
+    precision; this keeps zero-noise recovery exact to machine precision.
+    """
+    k_inv = np.linalg.inv(K)
+    x0 = np.column_stack([pts0, np.ones(len(pts0))]) @ k_inv.T
+    x1 = np.column_stack([pts1, np.ones(len(pts1))]) @ k_inv.T
+    # Row n of A is vec(x1_n x0_n^T), so A @ vec(E) stacks x1_n^T E x0_n
+    A = np.einsum("ni,nj->nij", x1, x0).reshape(-1, 9)
+    _, _, vt = np.linalg.svd(A)
+    E = vt[-1].reshape(3, 3)
+    u, _, vt = np.linalg.svd(E)
+    return u @ np.diag([1.0, 1.0, 0.0]) @ vt
+
+
 def estimate_two_view_geometry(
     points0: np.ndarray,
     points1: np.ndarray,
@@ -21,6 +107,7 @@ def estimate_two_view_geometry(
     ransac_threshold: float = 1.0,
     confidence: float = 0.999,
     max_iters: int = 1000,
+    method: int = cv2.USAC_MAGSAC,
 ) -> ReconstructionResult:
     """Estimates calibrated two-view geometry, relative pose, and triangulates 3D points.
 
@@ -33,6 +120,9 @@ def estimate_two_view_geometry(
         ransac_threshold: Maximum epipolar distance in pixels for RANSAC inliers.
         confidence: Desired RANSAC confidence level (e.g. 0.999).
         max_iters: Maximum RANSAC iterations.
+        method: OpenCV robust estimator for E. Defaults to MAGSAC++ (`cv2.USAC_MAGSAC`),
+            a 5-point RANSAC variant with local optimization that is markedly more
+            accurate than plain `cv2.RANSAC` under pixel noise.
 
     Returns:
         ReconstructionResult with camera poses T_0, T_1, 3D points, and reprojection errors.
@@ -56,13 +146,13 @@ def estimate_two_view_geometry(
     if k_mat.shape != (3, 3):
         raise ValueError(f"K matrix must have shape (3, 3), got {k_mat.shape}")
 
-    # 1. Estimate Essential Matrix E using 5-point algorithm with RANSAC
+    # 1. Estimate Essential Matrix E using the 5-point algorithm inside a robust estimator
     # cv2.findEssentialMat expects (N, 1, 2) or (N, 2) float32/float64
     E, mask_e = cv2.findEssentialMat(
         points1=pts0,
         points2=pts1,
         cameraMatrix=k_mat,
-        method=cv2.RANSAC,
+        method=method,
         prob=confidence,
         threshold=ransac_threshold,
         maxIters=max_iters,
@@ -74,6 +164,11 @@ def estimate_two_view_geometry(
     # In case multiple 3x3 solutions were returned stacked vertically
     if E.shape[0] > 3:
         E = E[:3, :3]
+
+    # 1b. Least-squares refit of E on all inliers (the robust estimator only classifies them)
+    inliers_e = mask_e.ravel() > 0
+    if inliers_e.sum() >= 8:
+        E = _eight_point_essential(pts0[inliers_e], pts1[inliers_e], k_mat)
 
     # 2. Decompose E and recover pose with chirality check (Z > 0)
     num_inliers, R_rec, t_rec, mask_pose = cv2.recoverPose(
