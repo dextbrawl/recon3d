@@ -164,9 +164,32 @@ Con **los mismos ajustes** de la calibración (misma resolución, lente, enfoque
 
 **Para la prueba de dos vistas (Ticket 5)**: extrae dos fotogramas de **ese mismo vídeo**, separados unos 10–20° de giro. No hagas fotos en modo *Foto*, porque tendrían otra `K`.
 
-No hace falta dibujar máscaras a mano: la segmentación del fondo es parte del Ticket 6.
+No hace falta dibujar máscaras a mano: la ingesta separa el objeto del fondo (siguiente tutorial).
 
 Recuerda: `data/` y `output/` están fuera de git. Comprueba con `git status` que no aparece ningún vídeo ni ninguna imagen.
+
+---
+
+## Tutorial: comprobar la ingesta de tu vídeo
+
+Antes de reconstruir, mira qué fotogramas y máscaras va a usar el pipeline:
+
+```bash
+uv run python scripts/ingest_video.py data/object_orbit.mov --hsv-bg 35,60,40:85,255,255
+```
+
+El script hace, en orden:
+
+1. Lee 1 de cada `--stride` fotogramas (por defecto 5). Si la resolución no coincide con `data/calibration.json`, se detiene: graba en el mismo modo con el que calibraste.
+2. Quita la distorsión de la lente. A partir de aquí la `K` es la calibrada y la distorsión vale cero.
+3. Separa el objeto del fondo de una de estas dos formas:
+   - `--hsv-bg h,s,v:h,s,v`: das el rango de color **del fondo** en HSV (H va de 0 a 179) y se considera objeto todo lo demás. Por ejemplo, una cartulina verde ≈ `35,60,40:85,255,255` y una azul ≈ `95,60,40:130,255,255`.
+   - `--grabcut x,y,ancho,alto`: das una caja que contiene el objeto en **todos** los fotogramas.
+   - Sin ninguna de las dos opciones se usa la imagen entera.
+4. Descarta los fotogramas borrosos. El script imprime la nitidez de cada fotograma: si descarta demasiados, baja `--blur-threshold` (por defecto 100). El valor adecuado depende de la resolución y de la textura.
+5. Conserva como fotogramas clave solo los que se han movido al menos `--min-flow` píxeles (por defecto 5) respecto al anterior. Avisa si el movimiento parece una rotación pura de la cámara, sin desplazamiento, porque esa vista no da profundidad.
+
+En `output/ingest/` encontrarás cada fotograma clave y una versión con el fondo oscurecido. **Comprueba que el objeto está entero y que no sobra fondo**. Si no es así, ajusta el rango HSV o la caja.
 
 ---
 
@@ -174,24 +197,24 @@ Recuerda: `data/` y `output/` están fuera de git. Comprueba con `git status` qu
 
 El plan completo y su estado está en el [issue #1 (MVP Spec)](https://github.com/dextbrawl/recon3d/issues/1) y en sus sub-issues.
 
-**Hecho** (validado con tests sintéticos: 27 en verde):
+**Hecho** (validado con tests sintéticos: 70 en verde):
 
 | Módulo | Qué hace |
 |---|---|
 | `recon3d.calibrate` | Calibra la cámara con un tablero de ajedrez y guarda y lee `calibration.json` |
 | `recon3d.sfm` | Generador de escenas sintéticas, geometría de dos vistas (MAGSAC++ + reajuste lineal, [ADR-0011](docs/adr/0011-robust-essential-matrix-magsac-plus-linear-refit.md)), triangulación y pose de vistas nuevas (PnP + RANSAC) |
+| `recon3d.ingest` | Lee el vídeo, quita la distorsión, separa el objeto del fondo (HSV o GrabCut), descarta fotogramas borrosos y elige fotogramas clave por flujo óptico |
+| `recon3d.sfm.matching` | SIFT restringido a la máscara, ratio test de Lowe y error claro (`InsufficientMatchesError`) si hay menos de 50 inliers |
 | `recon3d.filter` | Eliminación estadística de puntos 3D aislados |
 | `recon3d.export` | PLY binario, `.npz`, `metadata.json` y acceso a los arrays en memoria |
-| `scripts/` | `calibrate_camera.py` y `demo_synthetic.py` |
+| `scripts/` | `calibrate_camera.py`, `demo_synthetic.py` e `ingest_video.py` |
 
 **Pendiente**, en orden aproximado:
 
-1. **Ingesta de vídeo** (#7): leer el vídeo, quitar la distorsión de la lente y separar el objeto del fondo.
-2. **Calidad de entrada** (#16 desenfoque, #17 fotogramas clave, #18 mínimo de puntos característicos).
-3. **Dos vistas con tus fotogramas reales** (#6): **primer resultado sobre datos reales**. Necesita la calibración y el vídeo.
-4. **Reconstrucción multi-vista** (#9 bucle incremental → #10 Bundle Adjustment).
-5. **Pipeline completo**: sintético (#13) y sobre tu vídeo (#14, lo validas tú).
-6. **Evaluación** (#15): comparación con ground truth o COLMAP.
+1. **Dos vistas con tus fotogramas reales** (#6): **primer resultado sobre datos reales**. Necesita la calibración y el vídeo.
+2. **Reconstrucción multi-vista** (#9 bucle incremental → #10 Bundle Adjustment).
+3. **Pipeline completo**: sintético (#13) y sobre tu vídeo (#14, lo validas tú).
+4. **Evaluación** (#15): comparación con ground truth o COLMAP.
 
 ---
 
