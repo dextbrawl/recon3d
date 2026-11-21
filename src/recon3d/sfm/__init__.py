@@ -1,3 +1,4 @@
+from recon3d.sfm.pnp import estimate_pose_pnp
 from recon3d.sfm.synthetic import (
     SyntheticScene,
     create_synthetic_points,
@@ -11,6 +12,7 @@ __all__ = [
     "ReconstructionResult",
     "SyntheticScene",
     "create_synthetic_points",
+    "estimate_pose_pnp",
     "estimate_two_view_geometry",
     "generate_orbital_cameras",
 ]
