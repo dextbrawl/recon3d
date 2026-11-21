@@ -1,3 +1,9 @@
+from recon3d.sfm.matching import (
+    InsufficientMatchesError,
+    extract_features,
+    match_features,
+    match_image_pair,
+)
 from recon3d.sfm.pnp import estimate_pose_pnp
 from recon3d.sfm.synthetic import (
     SyntheticScene,
@@ -8,11 +14,15 @@ from recon3d.sfm.two_view import estimate_two_view_geometry
 from recon3d.sfm.types import CameraPose, ReconstructionResult
 
 __all__ = [
+    "InsufficientMatchesError",
     "CameraPose",
     "ReconstructionResult",
     "SyntheticScene",
     "create_synthetic_points",
     "estimate_pose_pnp",
     "estimate_two_view_geometry",
+    "extract_features",
     "generate_orbital_cameras",
+    "match_features",
+    "match_image_pair",
 ]
