@@ -8,6 +8,7 @@ Primero se hace con visión clásica (Structure from Motion con OpenCV). Los mod
 - [Probar lo que ya funciona (demo sintética)](#probar-lo-que-ya-funciona-demo-sintética)
 - [Tutorial: calibrar la cámara](#tutorial-calibrar-la-cámara)
 - [Tutorial: grabar el objeto](#tutorial-grabar-el-objeto)
+- [Tutorial: reconstruir tu vídeo](#tutorial-reconstruir-tu-vídeo)
 - [Estado del proyecto](#estado-del-proyecto)
 - [Desarrollo](#desarrollo)
 
@@ -44,6 +45,17 @@ Qué verás:
 En el visor: arrastra con el ratón para girar, usa la rueda para el zoom y pulsa `Q` para cerrar.
 
 La terminal imprime el error de rotación de la cámara y la distancia de la nube a la forma real. Los ficheros quedan en `output/demo/` (`cloud.ply`, `cloud.npz`, `metadata.json`), y `cloud.ply` se puede abrir también en MeshLab, CloudCompare o Blender.
+
+### Pipeline completo sobre imágenes renderizadas (`--clip`)
+
+Este modo genera **imágenes** de una esfera o un cubo inclinado con textura, vistos por una cámara que orbita. Luego pasa esas imágenes por el pipeline completo, el mismo que usará tu vídeo: SIFT con máscara, SfM incremental, Bundle Adjustment, filtro de outliers y exportación.
+
+```bash
+uv run python scripts/demo_synthetic.py --clip                       # cubo, 10 vistas
+uv run python scripts/demo_synthetic.py --clip --shape sphere --views 12
+```
+
+Las imágenes quedan en `output/demo_clip/frames/` (así ves lo que ve SIFT) y la nube en `output/demo_clip/reconstruction.ply`. La terminal compara con la verdad: el ATE tras alinear con Sim(3) y el error de rotación de las cámaras. El visor muestra la nube con los colores de la textura y todas las cámaras.
 
 ---
 
@@ -191,13 +203,27 @@ El script hace, en orden:
 
 En `output/ingest/` encontrarás cada fotograma clave y una versión con el fondo oscurecido. **Comprueba que el objeto está entero y que no sobra fondo**. Si no es así, ajusta el rango HSV o la caja.
 
+## Tutorial: reconstruir tu vídeo
+
+Cuando las máscaras se vean bien, usa **los mismos flags** con el script de reconstrucción:
+
+```bash
+uv run python scripts/reconstruct_video.py data/object_orbit.mov --hsv-bg 35,60,40:85,255,255 --view
+```
+
+Escribe `reconstruction.ply`, `reconstruction.npz` y `metadata.json` en `output/reconstruction/`. Si falla o registra pocas vistas, revisa esto (lo aprendimos con las escenas sintéticas, [ADR-0013](docs/adr/0013-pipeline-orchestrator-and-synthetic-clip.md)):
+
+- **Textura**: un objeto liso o con manchas grandes da pocos puntos SIFT. Mejor uno con dibujo fino, letras o grano.
+- **Tamaño en el encuadre**: si el objeto ocupa poco, la pose inicial puede salir mal (la cámara parece "avanzar" en lugar de girar alrededor). Acércate para que llene buena parte de la imagen.
+- **Caras planas**: si las dos primeras vistas solo ven una cara plana, la geometría es degenerada. Empieza el vídeo con el objeto en una esquina, viendo 2 o 3 caras.
+
 ---
 
 ## Estado del proyecto
 
 El plan completo y su estado está en el [issue #1 (MVP Spec)](https://github.com/dextbrawl/recon3d/issues/1) y en sus sub-issues.
 
-**Hecho** (validado con tests sintéticos: 70 en verde):
+**Hecho** (validado con tests sintéticos: 105 en verde):
 
 | Módulo | Qué hace |
 |---|---|
@@ -205,16 +231,19 @@ El plan completo y su estado está en el [issue #1 (MVP Spec)](https://github.co
 | `recon3d.sfm` | Generador de escenas sintéticas, geometría de dos vistas (MAGSAC++ + reajuste lineal, [ADR-0011](docs/adr/0011-robust-essential-matrix-magsac-plus-linear-refit.md)), triangulación y pose de vistas nuevas (PnP + RANSAC) |
 | `recon3d.ingest` | Lee el vídeo, quita la distorsión, separa el objeto del fondo (HSV o GrabCut), descarta fotogramas borrosos y elige fotogramas clave por flujo óptico |
 | `recon3d.sfm.matching` | SIFT restringido a la máscara, ratio test de Lowe y error claro (`InsufficientMatchesError`) si hay menos de 50 inliers |
+| `recon3d.sfm.incremental` | Bucle multi-vista: registro de vistas nuevas con PnP y pistas de visibilidad ([ADR-0012](docs/adr/0012-point-tracks-observation-table.md)) |
+| `recon3d.sfm.bundle_adjustment` | Bundle Adjustment global con jacobiano disperso y pérdida Huber |
+| `recon3d.reconstruct` | Pipeline completo: fotogramas clave → nube exportada ([ADR-0013](docs/adr/0013-pipeline-orchestrator-and-synthetic-clip.md)) |
+| `recon3d.ingest.synthetic_clip` | Imágenes sintéticas renderizadas por trazado de rayos, con ground truth |
+| `recon3d.eval` | Alineación Sim(3) (Umeyama), ATE, error de rotación y distancia de Chamfer |
 | `recon3d.filter` | Eliminación estadística de puntos 3D aislados |
 | `recon3d.export` | PLY binario, `.npz`, `metadata.json` y acceso a los arrays en memoria |
-| `scripts/` | `calibrate_camera.py`, `demo_synthetic.py` e `ingest_video.py` |
+| `scripts/` | `calibrate_camera.py`, `demo_synthetic.py` (y `--clip`), `ingest_video.py` y `reconstruct_video.py` |
 
 **Pendiente**, en orden aproximado:
 
-1. **Dos vistas con tus fotogramas reales** (#6): **primer resultado sobre datos reales**. Necesita la calibración y el vídeo.
-2. **Reconstrucción multi-vista** (#9 bucle incremental → #10 Bundle Adjustment).
-3. **Pipeline completo**: sintético (#13) y sobre tu vídeo (#14, lo validas tú).
-4. **Evaluación** (#15): comparación con ground truth o COLMAP.
+1. **Calibración y vídeo reales** (#3, lo haces tú). Desbloquea lo siguiente.
+2. **Dos vistas con tus fotogramas reales** (#6) y **pipeline completo sobre tu vídeo** (#14, lo validas tú con `reconstruct_video.py`).
 
 ---
 

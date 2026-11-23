@@ -1,13 +1,19 @@
-"""Visual demo of the current pipeline on a synthetic scene (no camera needed).
+"""Visual demo of the pipeline on synthetic data (no camera needed). Two modes:
 
-Steps: virtual object + 2 virtual cameras -> noisy 2D correspondences with outliers ->
-two-view reconstruction (MAGSAC++ + triangulation) -> statistical outlier removal ->
-export PLY / NPZ / metadata.json -> 3D viewer (Open3D).
+Two-view (default): virtual object + 2 virtual cameras -> noisy 2D correspondences with
+outliers -> two-view reconstruction (MAGSAC++ + triangulation) -> statistical outlier
+removal -> export PLY / NPZ / metadata.json -> 3D viewer (Open3D).
+
+Rendered clip (--clip): ray-traced images of a textured sphere or tilted cube -> the full
+multi-view pipeline from the images (masked SIFT, incremental SfM, Bundle Adjustment,
+outlier removal, export) -> errors against ground truth -> 3D viewer with all cameras.
+The rendered keyframes are saved too, so you can see what SIFT sees.
 
 Usage:
     uv run python scripts/demo_synthetic.py
     uv run python scripts/demo_synthetic.py --shape cylinder --points 2000 --noise 1.0
     uv run python scripts/demo_synthetic.py --no-view      # export only, no window
+    uv run python scripts/demo_synthetic.py --clip --shape sphere --views 12
 
 Viewer colors: reconstructed points go from blue (low reprojection error) to red (high);
 ground-truth points are light gray; camera 0 is green and camera 1 orange.
@@ -49,6 +55,53 @@ def camera_frustum(pose: CameraPose, K: np.ndarray, image_size, color, depth=0.3
     return frustum
 
 
+def run_clip(args) -> int:
+    """Full multi-view pipeline on a ray-traced clip, compared with ground truth."""
+    import cv2
+
+    from recon3d.eval import absolute_trajectory_error, align_poses, rotation_error_deg
+    from recon3d.ingest.synthetic_clip import render_synthetic_clip
+    from recon3d.reconstruct import reconstruct
+
+    if args.shape not in ("sphere", "cube"):
+        print("ERROR: --clip solo admite --shape sphere o cube")
+        return 1
+    size = 1.0 if args.shape == "sphere" else 0.8
+    clip = render_synthetic_clip(shape=args.shape, size=size, num_views=args.views, seed=args.seed)
+    frames_dir = args.output / "frames"
+    frames_dir.mkdir(parents=True, exist_ok=True)
+    for kf in clip.keyframes:
+        cv2.imwrite(str(frames_dir / f"frame_{kf.index:02d}.png"), kf.image)
+    print(f"Clip: {args.shape}, {args.views} vistas renderizadas en {frames_dir}/")
+
+    output = reconstruct(clip.keyframes, args.output)
+    result, report = output.result, output.ba_report
+    gt = [clip.poses[i] for i in output.registered]
+    ate = absolute_trajectory_error(result.poses, gt)
+    rot = rotation_error_deg(result.poses, gt, align_poses(result.poses, gt))
+    print(f"Vistas registradas: {len(output.registered)} de {args.views}")
+    print(f"Puntos finales:     {len(result.points)}")
+    print(f"Reproyección (BA):  RMSE {report.initial_rmse:.3f} -> {report.final_rmse:.3f} px")
+    print(f"ATE (tras Sim(3)):  {ate.rmse:.4f} (línea base = 1)")
+    print(f"Error de rotación:  media {rot.mean:.3f} grados")
+    for path in output.files.values():
+        print(f"Exportado:          {path}")
+
+    if args.no_view:
+        return 0
+    import open3d as o3d
+
+    K = clip.keyframes[0].K
+    image_size = clip.keyframes[0].image.shape[1::-1]
+    cloud = o3d.io.read_point_cloud(str(output.files["reconstruction.ply"]))
+    geometries = [cloud] + [
+        camera_frustum(pose, K, image_size, [1.0, 0.6, 0.0], depth=0.5) for pose in result.poses
+    ]
+    print("\nAbriendo visor 3D (ratón: girar/zoom, tecla Q para cerrar)...")
+    o3d.visualization.draw_geometries(geometries, window_name="recon3d - clip sintético")
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawTextHelpFormatter
@@ -60,7 +113,13 @@ def main() -> int:
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--output", type=Path, default=Path("output/demo"))
     parser.add_argument("--no-view", action="store_true", help="Skip the 3D viewer window")
+    parser.add_argument("--clip", action="store_true", help="Full pipeline on rendered images")
+    parser.add_argument("--views", type=int, default=10, help="Rendered views (--clip)")
     args = parser.parse_args()
+    if args.clip:
+        if args.output == Path("output/demo"):
+            args.output = Path("output/demo_clip")
+        return run_clip(args)
 
     image_size = (1280, 720)
     scene = SyntheticScene.create(
