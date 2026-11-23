@@ -16,28 +16,8 @@ def _assert_so3(R: np.ndarray) -> None:
     assert np.isclose(np.linalg.det(R), 1.0, atol=1e-9)
 
 
-def _synthetic_views(
-    scene: SyntheticScene,
-    visible: list[np.ndarray] | None = None,
-    pixel_noise: float = 0.0,
-    seed: int = 0,
-) -> tuple[list[ViewFeatures], list[np.ndarray]]:
-    """Fake SIFT: each 3D point has a random descriptor, perturbed slightly in every view.
-
-    Keypoints are shuffled per view so the loop cannot rely on row order. Returns the
-    views and, per view, the ground-truth 3D point id of each keypoint.
-    """
-    rng = np.random.default_rng(seed)
-    base = rng.normal(size=(scene.num_points, 32)).astype(np.float32)
-    views, point_ids = [], []
-    for cam in range(scene.num_cameras):
-        ids = np.arange(scene.num_points) if visible is None else visible[cam]
-        ids = rng.permutation(ids)
-        uv = scene.projections[cam][ids] + rng.normal(0.0, pixel_noise, size=(len(ids), 2))
-        desc = base[ids] + rng.normal(0.0, 0.02, size=(len(ids), 32)).astype(np.float32)
-        views.append(ViewFeatures(keypoints=uv, descriptors=desc))
-        point_ids.append(ids)
-    return views, point_ids
+def _synthetic_views(scene, visible=None, pixel_noise=0.0, seed=0):
+    return scene.view_features(visible=visible, pixel_noise=pixel_noise, seed=seed)
 
 
 def _gt_in_reconstruction_frame(scene: SyntheticScene) -> list[CameraPose]:

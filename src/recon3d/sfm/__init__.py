@@ -1,3 +1,8 @@
+from recon3d.sfm.bundle_adjustment import (
+    BundleAdjustmentReport,
+    bundle_adjust,
+    bundle_adjustment_sparsity,
+)
 from recon3d.sfm.incremental import ViewFeatures, reconstruct_incremental, triangulate_pair
 from recon3d.sfm.matching import (
     InsufficientMatchesError,
@@ -15,6 +20,9 @@ from recon3d.sfm.two_view import estimate_two_view_geometry
 from recon3d.sfm.types import CameraPose, Observations, ReconstructionResult
 
 __all__ = [
+    "BundleAdjustmentReport",
+    "bundle_adjust",
+    "bundle_adjustment_sparsity",
     "InsufficientMatchesError",
     "CameraPose",
     "Observations",

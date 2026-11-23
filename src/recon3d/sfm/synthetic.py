@@ -1,8 +1,12 @@
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 import numpy as np
 
 from recon3d.sfm.types import CameraPose
+
+if TYPE_CHECKING:
+    from recon3d.sfm.incremental import ViewFeatures
 
 
 def create_synthetic_points(
@@ -277,3 +281,40 @@ class SyntheticScene:
                 pts_j[outlier_indices, 1] = rng.uniform(0.0, h, size=num_outliers)
 
         return pts_i, pts_j, inlier_mask
+
+    def view_features(
+        self,
+        visible: list[np.ndarray] | None = None,
+        pixel_noise: float = 0.0,
+        descriptor_dim: int = 32,
+        seed: int | None = None,
+    ) -> tuple[list["ViewFeatures"], list[np.ndarray]]:
+        """Fake SIFT features per camera, to feed the incremental loop without images.
+
+        Each 3D point gets a random descriptor, perturbed slightly in every view, so the
+        real `match_features` finds the true correspondences. Keypoints are shuffled per
+        view so that callers cannot rely on row order.
+
+        Args:
+            visible: optional per-camera array of visible point ids (default: all).
+            pixel_noise: Gaussian pixel noise std added to keypoints.
+            descriptor_dim: descriptor length D.
+            seed: random seed.
+
+        Returns:
+            (views, point_ids): one ViewFeatures per camera and, per view, the
+            ground-truth 3D point id of each keypoint.
+        """
+        from recon3d.sfm.incremental import ViewFeatures
+
+        rng = np.random.default_rng(seed)
+        base = rng.normal(size=(self.num_points, descriptor_dim)).astype(np.float32)
+        views, point_ids = [], []
+        for cam in range(self.num_cameras):
+            ids = np.arange(self.num_points) if visible is None else np.asarray(visible[cam])
+            ids = rng.permutation(ids)
+            uv = self.projections[cam][ids] + rng.normal(0.0, pixel_noise, size=(len(ids), 2))
+            noise = rng.normal(0.0, 0.02, size=(len(ids), descriptor_dim)).astype(np.float32)
+            views.append(ViewFeatures(keypoints=uv, descriptors=base[ids] + noise))
+            point_ids.append(ids)
+        return views, point_ids
