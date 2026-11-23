@@ -36,6 +36,14 @@ _Avoid_: Canal alfa crudo, mapa de saliencia.
 Eliminación espacial de puntos 3D aislados o ruidosos mediante análisis estadístico de distancias a vecinos o conectividad en nube de puntos.
 _Avoid_: Diezmado de puntos, muestreo aleatorio.
 
+**Pista de visibilidad (Point track)**:
+Conjunto de observaciones 2D, en distintas vistas, de un mismo punto 3D. Se almacena como filas `(cámara, punto, píxel)` de la tabla `Observations` (ADR-0012).
+_Avoid_: Trayectoria (reservado para la secuencia de poses de cámara), tracking de flujo óptico.
+
+**Registro de una vista**:
+Estimación de la pose de un fotograma clave nuevo dentro del marco de la reconstrucción existente, mediante PnP sobre correspondencias 2D-3D heredadas de las pistas.
+_Avoid_: Registro de imágenes 2D (homografías), alineación de nubes.
+
 **Escala arbitraria**:
 Factor de escala dimensional no métrico inherente a la reconstrucción monocular pura, determinado por la convención de norma unitaria asignada a la primera línea base.
 _Avoid_: Escala desconocida, dimensión no calibrada.

@@ -32,4 +32,7 @@ def remove_statistical_outliers(
         errors=result.errors[keep],
         poses=result.poses,
         colors=None if result.colors is None else result.colors[keep],
+        observations=(
+            None if result.observations is None else result.observations.select_points(keep)
+        ),
     )

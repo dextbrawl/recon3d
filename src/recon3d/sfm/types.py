@@ -59,6 +59,56 @@ class CameraPose:
 
 
 @dataclass(frozen=True)
+class Observations:
+    """Point tracks as a flat table: row m says "camera camera_idx[m] sees point point_idx[m]
+    at pixel uv[m]" (ADR-0012). Each row is one 2D reprojection residual for Bundle Adjustment.
+
+    Attributes:
+        camera_idx: (M,) int indices into ReconstructionResult.poses.
+        point_idx: (M,) int indices into ReconstructionResult.points.
+        uv: (M, 2) float64 observed pixels [u, v].
+    """
+
+    camera_idx: np.ndarray
+    point_idx: np.ndarray
+    uv: np.ndarray
+
+    def __post_init__(self) -> None:
+        cam = np.asarray(self.camera_idx, dtype=np.int64).ravel()
+        pt = np.asarray(self.point_idx, dtype=np.int64).ravel()
+        uv = np.asarray(self.uv, dtype=np.float64)
+        if uv.size == 0:
+            uv = uv.reshape(0, 2)
+        if uv.ndim != 2 or uv.shape[1] != 2:
+            raise ValueError(f"uv must have shape (M, 2), got {uv.shape}")
+        if not (len(cam) == len(pt) == len(uv)):
+            raise ValueError(
+                f"camera_idx, point_idx and uv lengths differ: {len(cam)}, {len(pt)}, {len(uv)}"
+            )
+        object.__setattr__(self, "camera_idx", cam)
+        object.__setattr__(self, "point_idx", pt)
+        object.__setattr__(self, "uv", uv)
+
+    def __len__(self) -> int:
+        return len(self.camera_idx)
+
+    def select_points(self, keep: np.ndarray) -> "Observations":
+        """Keeps only observations of points where keep is True, renumbering point ids.
+
+        Args:
+            keep: (N,) bool mask over the points of the reconstruction.
+        """
+        keep = np.asarray(keep, dtype=bool)
+        new_id = np.cumsum(keep) - 1  # old point id -> new point id (valid where keep)
+        rows = keep[self.point_idx]
+        return Observations(
+            camera_idx=self.camera_idx[rows],
+            point_idx=new_id[self.point_idx[rows]],
+            uv=self.uv[rows],
+        )
+
+
+@dataclass(frozen=True)
 class ReconstructionResult:
     """Immutable domain result encapsulating sparse 3D reconstruction and camera poses."""
 
@@ -66,6 +116,7 @@ class ReconstructionResult:
     errors: np.ndarray
     poses: list[CameraPose]
     colors: np.ndarray | None = None
+    observations: Observations | None = None
 
     def __post_init__(self) -> None:
         pts = np.asarray(self.points)
@@ -83,6 +134,14 @@ class ReconstructionResult:
                     f"colors must have shape {pts.shape} matching points, got {col.shape}"
                 )
             object.__setattr__(self, "colors", col)
+        if self.observations is not None and len(self.observations) > 0:
+            obs = self.observations
+            if obs.point_idx.min() < 0 or obs.point_idx.max() >= len(pts):
+                raise ValueError(f"observations.point_idx out of range for {len(pts)} points")
+            if obs.camera_idx.min() < 0 or obs.camera_idx.max() >= len(self.poses):
+                raise ValueError(
+                    f"observations.camera_idx out of range for {len(self.poses)} poses"
+                )
 
     @property
     def camera_centers(self) -> list[np.ndarray]:

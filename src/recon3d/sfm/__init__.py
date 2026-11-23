@@ -1,3 +1,4 @@
+from recon3d.sfm.incremental import ViewFeatures, reconstruct_incremental, triangulate_pair
 from recon3d.sfm.matching import (
     InsufficientMatchesError,
     extract_features,
@@ -11,11 +12,13 @@ from recon3d.sfm.synthetic import (
     generate_orbital_cameras,
 )
 from recon3d.sfm.two_view import estimate_two_view_geometry
-from recon3d.sfm.types import CameraPose, ReconstructionResult
+from recon3d.sfm.types import CameraPose, Observations, ReconstructionResult
 
 __all__ = [
     "InsufficientMatchesError",
     "CameraPose",
+    "Observations",
+    "ViewFeatures",
     "ReconstructionResult",
     "SyntheticScene",
     "create_synthetic_points",
@@ -25,4 +28,6 @@ __all__ = [
     "generate_orbital_cameras",
     "match_features",
     "match_image_pair",
+    "reconstruct_incremental",
+    "triangulate_pair",
 ]

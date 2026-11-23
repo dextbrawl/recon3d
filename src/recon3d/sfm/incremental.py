@@ -1,0 +1,265 @@
+"""Incremental multi-view SfM: grow a reconstruction one keyframe at a time (ADR-0012).
+
+Loop, for views 0..N-1:
+1. Initialization: relative pose of views 0 and 1 (essential matrix, ||t_{0->1}|| = 1).
+2. Registration of each new view k against the last registered view `prev`:
+   its keypoints matched to keypoints of `prev` that already belong to a track give 2D-3D
+   correspondences, from which PnP + RANSAC estimates the pose of k.
+3. Mapping: matches between `prev` and k that have no 3D point yet are triangulated,
+   creating new tracks. Tracks grow by chaining across consecutive views.
+"""
+
+import logging
+from dataclasses import dataclass
+
+import cv2
+import numpy as np
+
+from recon3d.sfm.matching import InsufficientMatchesError, match_features
+from recon3d.sfm.pnp import estimate_pose_pnp
+from recon3d.sfm.two_view import estimate_two_view_geometry
+from recon3d.sfm.types import CameraPose, Observations, ReconstructionResult
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class ViewFeatures:
+    """Features of one keyframe: the input seam of the incremental loop.
+
+    Attributes:
+        keypoints: (N, 2) pixel coordinates [u, v] (undistorted).
+        descriptors: (N, D) float32 descriptors (SIFT: D = 128).
+        colors: optional (N, 3) uint8 color sampled at each keypoint.
+    """
+
+    keypoints: np.ndarray
+    descriptors: np.ndarray
+    colors: np.ndarray | None = None
+
+    def __post_init__(self) -> None:
+        kps = np.asarray(self.keypoints, dtype=np.float64)
+        desc = np.asarray(self.descriptors, dtype=np.float32)
+        if kps.ndim != 2 or kps.shape[1] != 2:
+            raise ValueError(f"keypoints must have shape (N, 2), got {kps.shape}")
+        if desc.ndim != 2 or len(desc) != len(kps):
+            raise ValueError(f"descriptors must have shape ({len(kps)}, D), got {desc.shape}")
+        if self.colors is not None and np.shape(self.colors) != (len(kps), 3):
+            raise ValueError(f"colors must have shape ({len(kps)}, 3)")
+        object.__setattr__(self, "keypoints", kps)
+        object.__setattr__(self, "descriptors", desc)
+
+
+def _reprojection_error(pose: CameraPose, points: np.ndarray, uv: np.ndarray, K: np.ndarray):
+    """Per-point pixel error and depth of points (N, 3) observed at uv (N, 2) by pose."""
+    pts_c = pose.transform(points)
+    z = pts_c[:, 2]
+    with np.errstate(divide="ignore", invalid="ignore"):
+        proj = (pts_c @ K.T)[:, :2] / z[:, None]
+    return np.linalg.norm(proj - uv, axis=1), z
+
+
+def triangulate_pair(
+    pose_a: CameraPose,
+    pose_b: CameraPose,
+    uv_a: np.ndarray,
+    uv_b: np.ndarray,
+    K: np.ndarray,
+    max_reprojection_error: float = 2.0,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Linear (DLT) triangulation between two posed views, with validity filter.
+
+    A point is valid if it lies in front of both cameras (Z > 0) and reprojects within
+    `max_reprojection_error` pixels in both. The filter also discards wrong matches.
+
+    Returns:
+        (points, valid): (N, 3) world points and (N,) bool mask of valid ones.
+    """
+    P_a = K @ np.hstack([pose_a.R, pose_a.t.reshape(3, 1)])
+    P_b = K @ np.hstack([pose_b.R, pose_b.t.reshape(3, 1)])
+    pts4d = cv2.triangulatePoints(P_a, P_b, uv_a.T, uv_b.T)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        points = (pts4d[:3] / pts4d[3]).T
+    valid = np.all(np.isfinite(points), axis=1)
+    for pose, uv in ((pose_a, uv_a), (pose_b, uv_b)):
+        err, z = _reprojection_error(pose, np.nan_to_num(points), uv, K)
+        valid &= (z > 0.0) & (err < max_reprojection_error)
+    return points, valid
+
+
+class _TrackBuilder:
+    """Mutable state of the loop: 3D points and, per view, keypoint -> point id."""
+
+    def __init__(self) -> None:
+        self.points: list[np.ndarray] = []
+        self.colors: list[np.ndarray] = []
+        self.obs_cam: list[int] = []
+        self.obs_pt: list[int] = []
+        self.obs_uv: list[np.ndarray] = []
+        self.kp_to_point: list[dict[int, int]] = []  # indexed by registered camera
+
+    def add_camera(self) -> int:
+        self.kp_to_point.append({})
+        return len(self.kp_to_point) - 1
+
+    def observe(self, cam: int, kp: int, point_id: int, uv: np.ndarray) -> None:
+        self.kp_to_point[cam][kp] = point_id
+        self.obs_cam.append(cam)
+        self.obs_pt.append(point_id)
+        self.obs_uv.append(uv)
+
+    def new_point(self, xyz: np.ndarray, color: np.ndarray) -> int:
+        self.points.append(xyz)
+        self.colors.append(color)
+        return len(self.points) - 1
+
+
+def _triangulate_new_tracks(
+    tracks: _TrackBuilder,
+    cams: tuple[int, int],
+    poses: list[CameraPose],
+    views: tuple[ViewFeatures, ViewFeatures],
+    pairs: np.ndarray,
+    K: np.ndarray,
+    max_reprojection_error: float,
+) -> int:
+    """Triangulates matched keypoint pairs that have no 3D point yet in either view."""
+    cam_a, cam_b = cams
+    view_a, view_b = views
+    fresh = np.array(
+        [
+            a not in tracks.kp_to_point[cam_a] and b not in tracks.kp_to_point[cam_b]
+            for a, b in pairs
+        ],
+        dtype=bool,
+    )
+    pairs = pairs[fresh] if len(pairs) else pairs
+    if len(pairs) == 0:
+        return 0
+    uv_a, uv_b = view_a.keypoints[pairs[:, 0]], view_b.keypoints[pairs[:, 1]]
+    points, valid = triangulate_pair(
+        poses[cam_a], poses[cam_b], uv_a, uv_b, K, max_reprojection_error
+    )
+    for (a, b), xyz, ok in zip(pairs, points, valid, strict=True):
+        if not ok:
+            continue
+        color = view_a.colors[a] if view_a.colors is not None else np.zeros(3, np.uint8)
+        pid = tracks.new_point(xyz, color)
+        tracks.observe(cam_a, int(a), pid, view_a.keypoints[a])
+        tracks.observe(cam_b, int(b), pid, view_b.keypoints[b])
+    return int(valid.sum())
+
+
+def reconstruct_incremental(
+    views: list[ViewFeatures],
+    K: np.ndarray,
+    ratio: float = 0.75,
+    ransac_threshold: float = 1.0,
+    pnp_threshold: float = 2.0,
+    max_reprojection_error: float = 2.0,
+    min_pnp_inliers: int = 15,
+) -> tuple[ReconstructionResult, list[int]]:
+    """Reconstructs cameras and sparse points from a sequence of keyframe features.
+
+    Each new view is matched only against the last registered one (ADR-0012). Views that
+    cannot be registered are skipped with a warning.
+
+    Args:
+        views: Features of keyframes 0..N-1 in temporal order, N >= 2.
+        K: (3, 3) intrinsic matrix (D = 0).
+        ratio: Lowe ratio for descriptor matching.
+        ransac_threshold: Epipolar threshold (px) for the initial pair.
+        pnp_threshold: PnP RANSAC reprojection threshold (px).
+        max_reprojection_error: Max error (px) for a newly triangulated point to be kept.
+        min_pnp_inliers: Minimum PnP inliers to accept a view as registered.
+
+    Returns:
+        (result, registered): ReconstructionResult with poses of registered views (in
+        order), points, per-point mean reprojection errors, colors and observations
+        (`camera_idx` indexes `result.poses`); and the input indices of those views.
+
+    Raises:
+        ValueError: if fewer than 2 views are given.
+        InsufficientMatchesError: if the initial pair has too few matches.
+    """
+    if len(views) < 2:
+        raise ValueError(f"At least 2 views are required, got {len(views)}")
+    k_mat = np.asarray(K, dtype=np.float64)
+
+    # 1. Initialization: relative pose only; points are (re)created by the mapping step.
+    pairs = match_features(views[0].descriptors, views[1].descriptors, ratio)
+    if len(pairs) < 5:
+        raise InsufficientMatchesError((0, 1), len(pairs), 5)
+    init = estimate_two_view_geometry(
+        views[0].keypoints[pairs[:, 0]],
+        views[1].keypoints[pairs[:, 1]],
+        k_mat,
+        ransac_threshold=ransac_threshold,
+    )
+    poses = list(init.poses)
+    registered = [0, 1]
+    tracks = _TrackBuilder()
+    tracks.add_camera()
+    tracks.add_camera()
+    n_new = _triangulate_new_tracks(
+        tracks, (0, 1), poses, (views[0], views[1]), pairs, k_mat, max_reprojection_error
+    )
+    logger.info("Initial pair (0, 1): %d points", n_new)
+
+    # 2-3. Register each remaining view against the last registered one, then map.
+    for k in range(2, len(views)):
+        prev = len(poses) - 1  # camera index of the last registered view
+        prev_view = views[registered[-1]]
+        pairs = match_features(prev_view.descriptors, views[k].descriptors, ratio)
+        known = [
+            (tracks.kp_to_point[prev][a], b) for a, b in pairs if a in tracks.kp_to_point[prev]
+        ]
+        if len(known) < max(min_pnp_inliers, 4):
+            logger.warning("View %d skipped: only %d 2D-3D correspondences", k, len(known))
+            continue
+        point_ids = np.array([p for p, _ in known])
+        kps = np.array([b for _, b in known])
+        points_3d = np.array(tracks.points)[point_ids]
+        try:
+            pose, inliers = estimate_pose_pnp(
+                points_3d, views[k].keypoints[kps], k_mat, reprojection_threshold=pnp_threshold
+            )
+        except RuntimeError as exc:
+            logger.warning("View %d skipped: PnP failed (%s)", k, exc)
+            continue
+        if inliers.sum() < min_pnp_inliers:
+            logger.warning("View %d skipped: only %d PnP inliers", k, int(inliers.sum()))
+            continue
+
+        cam = tracks.add_camera()
+        poses.append(pose)
+        registered.append(k)
+        for pid, kp in zip(point_ids[inliers], kps[inliers], strict=True):
+            tracks.observe(cam, int(kp), int(pid), views[k].keypoints[kp])
+        n_new = _triangulate_new_tracks(
+            tracks, (prev, cam), poses, (prev_view, views[k]), pairs, k_mat, max_reprojection_error
+        )
+        logger.info("View %d registered: %d PnP inliers, %d new points", k, inliers.sum(), n_new)
+
+    return _assemble(tracks, poses, k_mat), registered
+
+
+def _assemble(
+    tracks: _TrackBuilder, poses: list[CameraPose], K: np.ndarray
+) -> ReconstructionResult:
+    """Freezes the track builder into a ReconstructionResult with per-point mean errors."""
+    points = np.array(tracks.points, dtype=np.float64).reshape(-1, 3)
+    obs = Observations(camera_idx=tracks.obs_cam, point_idx=tracks.obs_pt, uv=tracks.obs_uv)
+    err_sum = np.zeros(len(points))
+    for cam, pose in enumerate(poses):
+        rows = obs.camera_idx == cam
+        err, _ = _reprojection_error(pose, points[obs.point_idx[rows]], obs.uv[rows], K)
+        np.add.at(err_sum, obs.point_idx[rows], err)
+    errors = err_sum / np.maximum(np.bincount(obs.point_idx, minlength=len(points)), 1)
+    return ReconstructionResult(
+        points=points,
+        errors=errors,
+        poses=poses,
+        colors=np.array(tracks.colors, dtype=np.uint8).reshape(-1, 3),
+        observations=obs,
+    )

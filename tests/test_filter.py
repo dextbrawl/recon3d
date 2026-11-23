@@ -65,3 +65,28 @@ def test_points_errors_colors_stay_aligned_and_poses_preserved():
     np.testing.assert_array_equal(filtered.colors[:, 0], filtered.errors.astype(np.uint8))
     assert filtered.poses is result.poses
     assert remove_statistical_outliers(_result(cloud)).colors is None
+
+
+def test_sor_reindexes_observations_of_kept_points():
+    from recon3d.sfm import Observations
+
+    sphere = create_synthetic_points("sphere", num_points=200, radius=0.5, seed=0)
+    points = np.vstack([sphere, [[0.0, 0.0, 50.0]]])
+    n = len(points)
+    obs = Observations(
+        camera_idx=np.tile([0, 1], n),
+        point_idx=np.repeat(np.arange(n), 2),
+        uv=np.repeat(np.arange(n, dtype=float), 2)[:, None] * np.ones((1, 2)),
+    )
+    poses = [CameraPose(R=np.eye(3), t=np.zeros(3)), CameraPose(R=np.eye(3), t=[1.0, 0, 0])]
+    result = ReconstructionResult(points=points, errors=np.zeros(n), poses=poses, observations=obs)
+
+    filtered = remove_statistical_outliers(result)
+
+    assert len(filtered.points) == n - 1
+    fo = filtered.observations
+    assert fo.point_idx.max() == n - 2
+    assert len(fo.point_idx) == 2 * (n - 1)
+    # The uv of each kept observation still encodes its original point id.
+    original = fo.uv[:, 0].astype(int)
+    assert np.allclose(filtered.points[fo.point_idx], points[original])
