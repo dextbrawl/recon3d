@@ -208,7 +208,7 @@ En `output/ingest/` encontrarás cada fotograma clave y una versión con el fond
 Cuando las máscaras se vean bien, usa **los mismos flags** con el script de reconstrucción:
 
 ```bash
-uv run python scripts/reconstruct_video.py data/object_orbit.mov --hsv-bg 35,60,40:85,255,255 --view
+uv run python scripts/reconstruct_video.py data/objeto_macbook.mov  --calibration data/calibration_macbook.json --hsv-bg 35,60,40:85,255,255 --view
 ```
 
 Escribe `reconstruction.ply`, `reconstruction.npz` y `metadata.json` en `output/reconstruction/`. Si falla o registra pocas vistas, revisa esto (lo aprendimos con las escenas sintéticas, [ADR-0013](docs/adr/0013-pipeline-orchestrator-and-synthetic-clip.md)):
