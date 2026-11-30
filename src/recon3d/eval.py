@@ -150,6 +150,15 @@ class RotationError:
     max: float
 
 
+def rotation_angle_deg(R: np.ndarray) -> float:
+    """Geodesic angle of a rotation matrix (its angle about its own axis), in degrees.
+
+    atan2 of (sin, cos) stays accurate for tiny angles, unlike arccos((trace - 1) / 2).
+    """
+    sin_vec = np.array([R[2, 1] - R[1, 2], R[0, 2] - R[2, 0], R[1, 0] - R[0, 1]])
+    return float(np.degrees(np.arctan2(np.linalg.norm(sin_vec) / 2, (np.trace(R) - 1) / 2)))
+
+
 def rotation_error_deg(est: list[CameraPose], ref: list[CameraPose], sim3: Sim3) -> RotationError:
     """Geodesic angle of R_ref^T R_est_aligned for every camera, in degrees.
 
@@ -159,14 +168,7 @@ def rotation_error_deg(est: list[CameraPose], ref: list[CameraPose], sim3: Sim3)
     _check_pair(est, ref)
     angles = []
     for e, r in zip(est, ref, strict=True):
-        delta = r.R.T @ apply_sim3_to_pose(e, sim3).R
-        # atan2 of (sin, cos) stays accurate for tiny angles, unlike arccos.
-        sin_half = np.array(
-            [delta[2, 1] - delta[1, 2], delta[0, 2] - delta[2, 0], delta[1, 0] - delta[0, 1]]
-        )
-        angles.append(
-            np.degrees(np.arctan2(np.linalg.norm(sin_half) / 2, (np.trace(delta) - 1) / 2))
-        )
+        angles.append(rotation_angle_deg(r.R.T @ apply_sim3_to_pose(e, sim3).R))
     per_camera = np.array(angles)
     return RotationError(
         per_camera=per_camera,

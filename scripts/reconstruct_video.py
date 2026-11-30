@@ -19,9 +19,10 @@ from pathlib import Path
 
 from ingest_video import parse_hsv_range, parse_ints
 
-from recon3d.calibrate import load_calibration
+from recon3d.calibrate import CalibrationResult, load_calibration
 from recon3d.ingest import (
     DEFAULT_BLUR_THRESHOLD,
+    Keyframe,
     ResolutionMismatchError,
     filter_blurry_frames,
     ingest_video,
@@ -31,6 +32,38 @@ from recon3d.ingest import (
 )
 from recon3d.reconstruct import ReconstructionConfig, reconstruct
 from recon3d.sfm import InsufficientMatchesError
+
+
+def load_keyframes(
+    video: Path,
+    calibration: CalibrationResult,
+    hsv_bg: tuple[tuple[int, int, int], tuple[int, int, int]] | None = None,
+    grabcut: tuple[int, int, int, int] | None = None,
+    stride: int = 5,
+    max_frames: int = 150,
+    blur_threshold: float = DEFAULT_BLUR_THRESHOLD,
+    min_flow: float = 5.0,
+) -> tuple[list[Keyframe], list[Keyframe], list[Keyframe]]:
+    """Ingestion: undistort + mask, drop blurry frames, pick keyframes.
+
+    Returns (frames read, sharp frames, keyframes). Shared with benchmark_videos.py.
+    """
+    segment = None
+    if hsv_bg:
+        lower, upper = hsv_bg
+
+        def segment(image):
+            return segment_hsv(image, lower, upper)
+
+    elif grabcut:
+
+        def segment(image):
+            return segment_grabcut(image, grabcut)
+
+    frames = ingest_video(video, calibration, segment=segment, stride=stride, max_frames=max_frames)
+    sharp = [frames[i] for i in filter_blurry_frames([f.image for f in frames], blur_threshold)]
+    picked = select_keyframes([f.image for f in sharp], min_displacement=min_flow, K=calibration.K)
+    return frames, sharp, [sharp[i] for i in picked]
 
 
 def main() -> int:
@@ -58,33 +91,20 @@ def main() -> int:
         return 1
     calibration = load_calibration(args.calibration)
 
-    segment = None
-    if args.hsv_bg:
-        lower, upper = args.hsv_bg
-
-        def segment(image):
-            return segment_hsv(image, lower, upper)
-
-    elif args.grabcut:
-        rect = args.grabcut
-
-        def segment(image):
-            return segment_grabcut(image, rect)
-
     try:
-        frames = ingest_video(
-            args.video, calibration, segment=segment, stride=args.stride, max_frames=args.max_frames
+        frames, sharp, keyframes = load_keyframes(
+            args.video,
+            calibration,
+            hsv_bg=args.hsv_bg,
+            grabcut=args.grabcut,
+            stride=args.stride,
+            max_frames=args.max_frames,
+            blur_threshold=args.blur_threshold,
+            min_flow=args.min_flow,
         )
     except (ResolutionMismatchError, FileNotFoundError, ValueError) as exc:
         print(f"ERROR: {exc}")
         return 1
-    sharp = [
-        frames[i] for i in filter_blurry_frames([f.image for f in frames], args.blur_threshold)
-    ]
-    picked = select_keyframes(
-        [f.image for f in sharp], min_displacement=args.min_flow, K=calibration.K
-    )
-    keyframes = [sharp[i] for i in picked]
     print(f"Fotogramas: {len(frames)} leídos, {len(sharp)} nítidos, {len(keyframes)} clave.")
 
     try:
