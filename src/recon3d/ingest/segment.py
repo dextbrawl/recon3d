@@ -69,3 +69,21 @@ def segment_grabcut(
         cv2.GC_INIT_WITH_RECT,
     )
     return (labels == cv2.GC_FGD) | (labels == cv2.GC_PR_FGD)
+
+
+MASK_EROSION_PX = 5
+
+
+def erode_mask(mask: np.ndarray, pixels: int = MASK_EROSION_PX) -> np.ndarray:
+    """Shrinks a boolean (H, W) mask by `pixels` so its silhouette edge is excluded.
+
+    Quality metrics (sharpness, optical flow) are measured on the eroded mask: the step
+    between object and background is a strong edge that belongs to neither (ADR-0010).
+    """
+    mask = np.asarray(mask, dtype=bool)
+    if mask.ndim != 2:
+        raise ValueError(f"mask must have shape (H, W), got {mask.shape}")
+    if pixels <= 0:
+        return mask
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * pixels + 1, 2 * pixels + 1))
+    return cv2.erode(mask.astype(np.uint8), kernel).astype(bool)

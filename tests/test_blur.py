@@ -104,3 +104,59 @@ def test_filter_empty_list():
 def test_invalid_shapes_raise(bad):
     with pytest.raises(ValueError):
         laplacian_variance(bad)
+
+
+# --- Measurement inside the foreground mask (ADR-0010 amendment) ---
+
+_OBJECT_THRESHOLD = 50_000.0  # between the whole-image and the object-only variance
+
+
+def _object_on_flat_background(size: int = 256, obj: int = 64, seed: int = 0):
+    """A sharp textured square on a uniform gray background, and its (H, W) bool mask."""
+    image = np.full((size, size, 3), 128, dtype=np.uint8)
+    lo = (size - obj) // 2
+    image[lo : lo + obj, lo : lo + obj] = _sharp_image(obj, seed=seed)
+    mask = np.zeros((size, size), dtype=bool)
+    mask[lo : lo + obj, lo : lo + obj] = True
+    return image, mask
+
+
+def test_sharp_object_on_flat_background_passes_only_with_mask():
+    image, mask = _object_on_flat_background()
+    assert is_sharp(image, _OBJECT_THRESHOLD, mask=mask)
+    assert not is_sharp(image, _OBJECT_THRESHOLD)
+
+
+def test_blurred_object_fails_even_with_mask():
+    image, mask = _object_on_flat_background()
+    blurred = image.copy()
+    blurred[mask] = _gaussian_blur(image)[mask]
+    assert not is_sharp(blurred, _OBJECT_THRESHOLD, mask=mask)
+
+
+def test_mask_silhouette_edge_is_not_counted():
+    """Erosion keeps the object/background step edge out: uniform object scores ~0."""
+    image = np.full((128, 128), 30, dtype=np.uint8)
+    mask = np.zeros((128, 128), dtype=bool)
+    mask[32:96, 32:96] = True
+    image[mask] = 220  # flat object, strong silhouette edge
+    assert laplacian_variance(image, mask=mask) == pytest.approx(0.0, abs=1e-9)
+
+
+def test_filter_with_masks_discards_frames_with_tiny_mask(caplog):
+    image, mask = _object_on_flat_background()
+    tiny = np.zeros_like(mask)
+    tiny[:10, :10] = True  # 100 px of 65536: < 1 % of the image
+    with caplog.at_level(logging.INFO, logger="recon3d.ingest.blur"):
+        kept = filter_blurry_frames(
+            [image, image, image], _OBJECT_THRESHOLD, masks=[mask, tiny, mask]
+        )
+    assert kept == [0, 2]
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1 and "1" in warnings[0].getMessage()
+
+
+def test_filter_masks_must_match_frames():
+    image, mask = _object_on_flat_background()
+    with pytest.raises(ValueError):
+        filter_blurry_frames([image, image], masks=[mask])

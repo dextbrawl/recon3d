@@ -126,3 +126,41 @@ def test_no_rotation_warning_without_K(caplog):
     with caplog.at_level(logging.WARNING, logger="recon3d.ingest.keyframes"):
         select_keyframes([img, shift(img, 8, 0)], min_displacement=2.0)
     assert not any("rotation" in r.message.lower() for r in caplog.records)
+
+
+# --- Optical flow inside the foreground mask (ADR-0010 amendment) ---
+
+
+def _object_moving_on_static_background(dx: int = 12):
+    """Textured static background with a different textured square that moves dx px."""
+    background = make_texture(seed=1)
+    obj = make_texture((80, 80), seed=2)
+
+    def frame(offset: int):
+        image = background.copy()
+        mask = np.zeros(image.shape[:2], dtype=bool)
+        image[80:160, 100 + offset : 180 + offset] = obj
+        mask[80:160, 100 + offset : 180 + offset] = True
+        return image, mask
+
+    return frame(0), frame(dx)
+
+
+def test_flow_inside_mask_measures_the_object_not_the_background():
+    (img0, mask0), (img1, _) = _object_moving_on_static_background(dx=12)
+
+    p0, p1 = measure_flow(img0, img1)
+    whole = np.median(np.linalg.norm(p1 - p0, axis=1))
+    p0, p1 = measure_flow(img0, img1, mask=mask0)
+    masked = np.median(np.linalg.norm(p1 - p0, axis=1))
+
+    assert whole < 1.0  # the static background dominates
+    assert masked == pytest.approx(12.0, abs=0.5)
+
+
+def test_keyframes_with_masks_follow_the_moving_object():
+    (img0, mask0), (img1, mask1) = _object_moving_on_static_background(dx=12)
+    frames, masks = [img0, img1], [mask0, mask1]
+
+    assert select_keyframes(frames, min_displacement=5.0) == [0]
+    assert select_keyframes(frames, min_displacement=5.0, masks=masks) == [0, 1]

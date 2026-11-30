@@ -61,8 +61,17 @@ def load_keyframes(
             return segment_grabcut(image, grabcut)
 
     frames = ingest_video(video, calibration, segment=segment, stride=stride, max_frames=max_frames)
-    sharp = [frames[i] for i in filter_blurry_frames([f.image for f in frames], blur_threshold)]
-    picked = select_keyframes([f.image for f in sharp], min_displacement=min_flow, K=calibration.K)
+    # Sharpness and flow are measured on the object only (ADR-0010 amendment).
+    kept = filter_blurry_frames(
+        [f.image for f in frames], blur_threshold, masks=[f.mask for f in frames]
+    )
+    sharp = [frames[i] for i in kept]
+    picked = select_keyframes(
+        [f.image for f in sharp],
+        min_displacement=min_flow,
+        K=calibration.K,
+        masks=[f.mask for f in sharp],
+    )
     return frames, sharp, [sharp[i] for i in picked]
 
 

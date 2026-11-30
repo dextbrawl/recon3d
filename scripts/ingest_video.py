@@ -108,20 +108,26 @@ def main() -> int:
     print(f"Leídos {len(frames)} fotogramas (stride {args.stride}).")
 
     # Sharpness depends on resolution and texture: look at these values to tune the threshold.
-    scores = [laplacian_variance(f.image) for f in frames]
-    print("Nitidez (varianza del Laplaciano) por fotograma del vídeo:")
+    scores = [laplacian_variance(f.image, f.mask) for f in frames]
+    print("Nitidez (varianza del Laplaciano dentro de la máscara) por fotograma del vídeo:")
     for f, score in zip(frames, scores, strict=True):
         verdict = "ok" if score >= args.blur_threshold else "BORROSO, se descarta"
         print(f"  #{f.index:05d}  {score:10.1f}  {verdict}")
     sharp = [
-        frames[i] for i in filter_blurry_frames([f.image for f in frames], args.blur_threshold)
+        frames[i]
+        for i in filter_blurry_frames(
+            [f.image for f in frames], args.blur_threshold, masks=[f.mask for f in frames]
+        )
     ]
     print(
         f"Nítidos: {len(sharp)} de {len(frames)} (umbral --blur-threshold {args.blur_threshold})."
     )
 
     picked = select_keyframes(
-        [f.image for f in sharp], min_displacement=args.min_flow, K=calibration.K
+        [f.image for f in sharp],
+        min_displacement=args.min_flow,
+        K=calibration.K,
+        masks=[f.mask for f in sharp],
     )
     keyframes = [sharp[i] for i in picked]
     print(f"Fotogramas clave: {len(keyframes)}.")

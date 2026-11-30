@@ -4,12 +4,18 @@ Frames with almost no apparent motion add no baseline (degenerate triangulation)
 so we keep a frame only if its features moved enough relative to the last
 accepted keyframe. A diagnostic also flags flow that looks like pure camera
 rotation, which carries no parallax and cannot be triangulated.
+
+With foreground masks, corners are tracked only on the (eroded) object, so a static
+camera filming an object on a turntable measures the object's motion instead of the
+still background (ADR-0010 amendment).
 """
 
 import logging
 
 import cv2
 import numpy as np
+
+from recon3d.ingest.segment import erode_mask
 
 logger = logging.getLogger(__name__)
 
@@ -30,8 +36,13 @@ def measure_flow(
     max_corners: int = 500,
     quality_level: float = 0.01,
     min_distance: float = 7.0,
+    mask: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Tracks corners from prev_image into next_image with pyramidal Lucas-Kanade.
+
+    Args:
+        mask: optional (H, W) bool foreground mask of prev_image; corners are only
+            detected inside it, eroded by ``MASK_EROSION_PX``.
 
     Returns:
         (points_prev, points_next): matched (N, 2) float64 pixel arrays [u, v],
@@ -40,8 +51,13 @@ def measure_flow(
     prev_gray = _to_gray(prev_image)
     next_gray = _to_gray(next_image)
 
+    detect_mask = None if mask is None else erode_mask(mask).astype(np.uint8)
     corners = cv2.goodFeaturesToTrack(
-        prev_gray, maxCorners=max_corners, qualityLevel=quality_level, minDistance=min_distance
+        prev_gray,
+        maxCorners=max_corners,
+        qualityLevel=quality_level,
+        minDistance=min_distance,
+        mask=detect_mask,
     )
     if corners is None:
         return np.empty((0, 2)), np.empty((0, 2))
@@ -105,6 +121,7 @@ def select_keyframes(
     min_displacement: float = DEFAULT_MIN_DISPLACEMENT_PX,
     max_displacement: float = DEFAULT_MAX_DISPLACEMENT_PX,
     K: np.ndarray | None = None,
+    masks: list[np.ndarray] | None = None,
 ) -> list[int]:
     """Greedily selects keyframe indices by median optical-flow displacement.
 
@@ -123,6 +140,8 @@ def select_keyframes(
         min_displacement: minimum median displacement in pixels to promote a frame.
         max_displacement: displacement in pixels above which a warning is logged.
         K: optional (3, 3) intrinsics enabling the pure-rotation diagnostic.
+        masks: optional foreground mask per frame; flow (and the rotation diagnostic)
+            is then measured only on the object of the last keyframe.
 
     Returns:
         Sorted list of keyframe indices into frames.
@@ -132,13 +151,15 @@ def select_keyframes(
             f"min_displacement ({min_displacement}) must be <= max_displacement "
             f"({max_displacement})"
         )
+    if masks is not None and len(masks) != len(frames):
+        raise ValueError(f"Got {len(masks)} masks for {len(frames)} frames")
     if not frames:
         return []
 
     keyframes = [0]
     for i in range(1, len(frames)):
         last = keyframes[-1]
-        p0, p1 = measure_flow(frames[last], frames[i])
+        p0, p1 = measure_flow(frames[last], frames[i], mask=None if masks is None else masks[last])
         if len(p0) == 0:
             logger.warning("Frame %d: no features tracked from keyframe %d; skipped", i, last)
             continue
