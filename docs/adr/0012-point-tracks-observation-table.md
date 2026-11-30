@@ -1,6 +1,6 @@
 # Pistas de visibilidad como tabla plana de observaciones y registro secuencial
 
-- **Estado**: Aceptada
+- **Estado**: Aceptada; el punto 3 (emparejar solo con la última vista registrada) queda modificado por ADR-0015
 - **Fecha de resolución**: 2026-11-23
 
 Decidimos, para el bucle incremental (Ticket 7B, #9) y su consumo en BA (#10) y SOR (#11):

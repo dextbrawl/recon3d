@@ -9,3 +9,12 @@ Decidimos explicitar formalmente los supuestos físicos y las mitigaciones ante 
    - Supuesto de captura en órbita: la cámara describe una trayectoria orbital continua alrededor del objeto estático. Se descarta la mesa giratoria (*turntable*) con cámara estática para evitar campos de movimiento incompatibles entre el objeto y la escena estática circundante.
 3. **Desacoplamiento de GPU e IA**: El MVP se ejecuta al 100% en CPU con librerías estándar permisivas (OpenCV, NumPy, SciPy, Open3D). Cualquier modelo posterior de aprendizaje profundo se confinará en paquetes aislados sin alterar el entorno base ni las dependencias de producción.
 4. **Licencias de software**: Se valida que todas las dependencias del MVP poseen licencias de código abierto permisivas (Apache 2.0, BSD, MIT).
+
+## Enmienda (2026-11-30): métricas dentro de la máscara y plato giratorio
+
+Las primeras grabaciones reales (webcam fija, libro girando sobre un plato, fondo verde) obligan a revisar el punto 2:
+
+- **Plato giratorio admitido si el fondo queda fuera de la máscara.** Si la máscara de primer plano excluye toda la escena estática, el movimiento relativo entre cámara y objeto es geométricamente equivalente a una trayectoria orbital. Lo que sigue excluido es que la parte estática de la escena (fondo, base fija del plato) entre en la máscara.
+- **Nitidez y flujo óptico se miden solo dentro de la máscara**, erosionada 5 px para no contar el borde de la silueta. Con el fondo liso, la varianza del Laplaciano de la imagen entera hacía parecer borrosos todos los fotogramas, y el flujo óptico de la imagen entera (dominado por el fondo quieto) hacía que el espaciado de fotogramas clave y el aviso de rotación pura no tuvieran sentido.
+- **Se descartan los fotogramas cuya máscara cubra menos del 1 % de la imagen.**
+- El umbral de nitidez por defecto se recalibra con los vídeos de referencia del benchmark y su valor se anota aquí cuando se mida.

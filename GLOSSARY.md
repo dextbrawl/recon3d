@@ -40,6 +40,14 @@ _Avoid_: Diezmado de puntos, muestreo aleatorio.
 Conjunto de observaciones 2D, en distintas vistas, de un mismo punto 3D. Se almacena como filas `(cámara, punto, píxel)` de la tabla `Observations` (ADR-0012).
 _Avoid_: Trayectoria (reservado para la secuencia de poses de cámara), tracking de flujo óptico.
 
+**Par inicial**:
+Pareja de fotogramas clave con la que arranca la reconstrucción incremental: la vista 0 y la primera vista posterior con línea base suficiente y escena no explicable por una homografía.
+_Avoid_: Primer par, par (0, 1).
+
+**Ventana de registro**:
+Conjunto de vistas ya registradas más cercanas en el tiempo a una vista nueva, contra las que esta se empareja para registrarse y triangular nuevas pistas.
+_Avoid_: Vista anterior, vecindad espacial.
+
 **Registro de una vista**:
 Estimación de la pose de un fotograma clave nuevo dentro del marco de la reconstrucción existente, mediante PnP sobre correspondencias 2D-3D heredadas de las pistas.
 _Avoid_: Registro de imágenes 2D (homografías), alineación de nubes.
@@ -121,6 +129,6 @@ Nube de puntos tridimensional obtenida directamente del motor de reconstrucción
 _Avoid_: Nube reducida, nube post-procesada semánticamente.
 
 **Trayectoria orbital**:
-Movimiento continuo de la cámara describiendo una órbita suave alrededor del objeto estático, generando la línea base y paralaje requeridos para la triangulación monocular.
-_Avoid_: Mesa giratoria, captura con cámara fija.
+Movimiento relativo continuo entre cámara y objeto en el que la cámara describe, en el marco del objeto, una órbita suave a su alrededor. Puede lograrse moviendo la cámara o girando el objeto ante una cámara fija, siempre que la escena estática quede fuera de la máscara de primer plano.
+_Avoid_: Barrido panorámico (rotación pura), captura con fondo estático dentro de la máscara.
 

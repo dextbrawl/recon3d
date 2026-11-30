@@ -1,6 +1,6 @@
 # Estimación robusta de E: MAGSAC++ para inliers + reajuste lineal de 8 puntos en float64
 
-- **Estado**: Aceptada
+- **Estado**: Sustituida por ADR-0014 (2026-11-30): el reajuste de 8 puntos degenera ante escenas casi planas
 - **Fecha de resolución**: 2026-11-21
 
 Decidimos estimar la matriz esencial en dos etapas dentro de `estimate_two_view_geometry`:
