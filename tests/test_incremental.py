@@ -1,6 +1,7 @@
 import numpy as np
 import pytest
 
+from recon3d.eval import absolute_trajectory_error
 from recon3d.sfm import (
     CameraPose,
     Observations,
@@ -94,7 +95,7 @@ def test_all_points_in_front_of_every_observing_camera_under_noise():
     assert np.median(result.errors) < 1.0
 
 
-def test_unregistrable_view_is_skipped_and_next_matches_last_registered():
+def test_unregistrable_view_is_skipped_and_chain_continues():
     scene = SyntheticScene.create(num_cameras=5, num_points=200, shape="sphere", seed=4)
     views, _ = _synthetic_views(scene, seed=4)
     rng = np.random.default_rng(0)
@@ -138,3 +139,69 @@ def test_select_points_drops_and_reindexes_observations():
     assert sub.point_idx.tolist() == [0, 0, 1, 2]
     assert sub.camera_idx.tolist() == [0, 1, 1, 1]
     assert np.array_equal(sub.uv, np.array([[0, 1], [2, 3], [6, 7], [8, 9]], dtype=float))
+
+
+def _gt_ids_per_point(result, registered, views, point_ids) -> list[set[int]]:
+    """Ground-truth point ids seen by each reconstructed point, through its observations."""
+    lookup = [
+        {tuple(uv): int(gt) for uv, gt in zip(view.keypoints, ids, strict=True)}
+        for view, ids in zip(views, point_ids, strict=True)
+    ]
+    gt_ids: list[set[int]] = [set() for _ in range(len(result.points))]
+    obs = result.observations
+    for cam, pid, uv in zip(obs.camera_idx, obs.point_idx, obs.uv, strict=True):
+        gt_ids[pid].add(lookup[registered[cam]][tuple(uv)])
+    return gt_ids
+
+
+def test_track_that_skips_a_view_is_extended_not_duplicated():
+    """ADR-0015: a point hidden in view k-1 but seen in k-2 and k keeps a single 3D point."""
+    scene = SyntheticScene.create(num_cameras=6, num_points=150, shape="sphere", seed=5)
+    everyone = np.arange(150)
+    hidden = everyone[:40]  # occluded in view 3 only
+    visible = [everyone] * 6
+    visible[3] = everyone[40:]
+    views, point_ids = _synthetic_views(scene, visible=visible, seed=5)
+
+    result, registered = reconstruct_incremental(views, scene.K)
+
+    assert registered == [0, 1, 2, 3, 4, 5]
+    gt_ids = _gt_ids_per_point(result, registered, views, point_ids)
+    # Every reconstructed point is one physical point, and no physical point is rebuilt twice.
+    assert all(len(ids) == 1 for ids in gt_ids)
+    rebuilt = np.bincount([next(iter(ids)) for ids in gt_ids], minlength=150)
+    assert rebuilt.max() == 1
+    # The hidden points keep growing their tracks after the gap (observed in views 4 and 5).
+    obs = result.observations
+    for gt in hidden[:5]:
+        pid = next(i for i, ids in enumerate(gt_ids) if ids == {int(gt)})
+        cams = sorted(obs.camera_idx[obs.point_idx == pid].tolist())
+        assert 3 not in cams and {4, 5} <= set(cams)
+
+
+def test_textureless_view_mid_sequence_does_not_break_the_chain():
+    """ADR-0015: with sparse detections, views after a textureless one still register."""
+    num_cams, num_pts = 10, 300
+    scene = SyntheticScene.create(num_cameras=num_cams, num_points=num_pts, shape="sphere", seed=0)
+    rng = np.random.default_rng(0)
+    # Each view detects about half of the points (feature repeatability), view 5 almost none.
+    visible = [np.flatnonzero(rng.random(num_pts) < 0.5) for _ in range(num_cams)]
+    visible[5] = visible[5][:3]
+    views, _ = _synthetic_views(scene, visible=visible, pixel_noise=0.3, seed=0)
+
+    result, registered = reconstruct_incremental(views, scene.K)
+
+    assert registered == [0, 1, 2, 3, 4, 6, 7, 8, 9]
+    gt = _gt_in_reconstruction_frame(scene)
+    ate = absolute_trajectory_error(result.poses, [gt[i] for i in registered])
+    assert ate.rmse < 0.02  # unit first baseline: 2 % of it
+
+
+@pytest.mark.parametrize("window_size", [1, 3])
+def test_window_size_is_a_parameter(window_size):
+    scene = SyntheticScene.create(num_cameras=5, num_points=200, shape="sphere", seed=1)
+    views, _ = _synthetic_views(scene)
+
+    _, registered = reconstruct_incremental(views, scene.K, window_size=window_size)
+
+    assert registered == [0, 1, 2, 3, 4]

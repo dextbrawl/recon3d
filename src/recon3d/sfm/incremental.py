@@ -2,11 +2,13 @@
 
 Loop, for views 0..N-1:
 1. Initialization: relative pose of views 0 and 1 (essential matrix, ||t_{0->1}|| = 1).
-2. Registration of each new view k against the last registered view `prev`:
-   its keypoints matched to keypoints of `prev` that already belong to a track give 2D-3D
-   correspondences, from which PnP + RANSAC estimates the pose of k.
-3. Mapping: matches between `prev` and k that have no 3D point yet are triangulated,
-   creating new tracks. Tracks grow by chaining across consecutive views.
+2. Registration of each new view k against its registration window (ADR-0015): the M
+   registered views closest to k in time. Keypoints of k matched to keypoints of the
+   window that already belong to a track give 2D-3D correspondences (pooled over the
+   window, nearest view first), from which PnP + RANSAC estimates the pose of k.
+3. Mapping: k is triangulated against each window view, nearest first, skipping
+   keypoints that already have a 3D point in either view. A track lost in k-1 but seen
+   in k-2 is thus extended through PnP instead of being triangulated again.
 """
 
 import logging
@@ -150,6 +152,42 @@ def _triangulate_new_tracks(
     return int(valid.sum())
 
 
+def _registration_window(registered: list[int], k: int, size: int) -> list[int]:
+    """Camera indices of the `size` registered views closest in time to view k.
+
+    Sorted nearest first; on a tie the earlier view comes first.
+    """
+    by_distance = sorted(
+        range(len(registered)), key=lambda cam: (abs(registered[cam] - k), registered[cam])
+    )
+    return by_distance[:size]
+
+
+def _window_correspondences(
+    tracks: "_TrackBuilder", window: list[int], matches: dict[int, np.ndarray]
+) -> tuple[np.ndarray, np.ndarray]:
+    """2D-3D correspondences of the new view pooled over the window.
+
+    A keypoint of the new view takes the 3D point of the nearest window view that maps it,
+    and each 3D point is used by at most one keypoint (first one, i.e. nearest view).
+
+    Returns:
+        (point_ids, keypoints): (C,) point ids and (C,) keypoint indices of the new view.
+    """
+    point_of_kp: dict[int, int] = {}
+    used_points: set[int] = set()
+    for cam in window:  # nearest first
+        for a, b in matches[cam]:
+            pid = tracks.kp_to_point[cam].get(int(a))
+            if pid is None or int(b) in point_of_kp or pid in used_points:
+                continue
+            point_of_kp[int(b)] = pid
+            used_points.add(pid)
+    kps = np.array(list(point_of_kp.keys()), dtype=np.int64)
+    point_ids = np.array(list(point_of_kp.values()), dtype=np.int64)
+    return point_ids, kps
+
+
 def reconstruct_incremental(
     views: list[ViewFeatures],
     K: np.ndarray,
@@ -158,11 +196,13 @@ def reconstruct_incremental(
     pnp_threshold: float = 2.0,
     max_reprojection_error: float = 2.0,
     min_pnp_inliers: int = 15,
+    window_size: int = 5,
 ) -> tuple[ReconstructionResult, list[int]]:
     """Reconstructs cameras and sparse points from a sequence of keyframe features.
 
-    Each new view is matched only against the last registered one (ADR-0012). Views that
-    cannot be registered are skipped with a warning.
+    Each new view is registered and mapped against its registration window: the
+    `window_size` registered views closest in time (ADR-0015). Views that cannot be
+    registered are skipped with a warning, and the chain goes on.
 
     Args:
         views: Features of keyframes 0..N-1 in temporal order, N >= 2.
@@ -172,6 +212,7 @@ def reconstruct_incremental(
         pnp_threshold: PnP RANSAC reprojection threshold (px).
         max_reprojection_error: Max error (px) for a newly triangulated point to be kept.
         min_pnp_inliers: Minimum PnP inliers to accept a view as registered.
+        window_size: M, number of registered views each new view is matched against.
 
     Returns:
         (result, registered): ReconstructionResult with poses of registered views (in
@@ -206,19 +247,17 @@ def reconstruct_incremental(
     )
     logger.info("Initial pair (0, 1): %d points", n_new)
 
-    # 2-3. Register each remaining view against the last registered one, then map.
+    # 2-3. Register each remaining view against its window, then map against it.
     for k in range(2, len(views)):
-        prev = len(poses) - 1  # camera index of the last registered view
-        prev_view = views[registered[-1]]
-        pairs = match_features(prev_view.descriptors, views[k].descriptors, ratio)
-        known = [
-            (tracks.kp_to_point[prev][a], b) for a, b in pairs if a in tracks.kp_to_point[prev]
-        ]
-        if len(known) < max(min_pnp_inliers, 4):
-            logger.warning("View %d skipped: only %d 2D-3D correspondences", k, len(known))
+        window = _registration_window(registered, k, window_size)
+        matches = {
+            cam: match_features(views[registered[cam]].descriptors, views[k].descriptors, ratio)
+            for cam in window
+        }
+        point_ids, kps = _window_correspondences(tracks, window, matches)
+        if len(kps) < max(min_pnp_inliers, 4):
+            logger.warning("View %d skipped: only %d 2D-3D correspondences", k, len(kps))
             continue
-        point_ids = np.array([p for p, _ in known])
-        kps = np.array([b for _, b in known])
         points_3d = np.array(tracks.points)[point_ids]
         try:
             pose, inliers = estimate_pose_pnp(
@@ -231,15 +270,29 @@ def reconstruct_incremental(
             logger.warning("View %d skipped: only %d PnP inliers", k, int(inliers.sum()))
             continue
 
-        cam = tracks.add_camera()
+        cam_k = tracks.add_camera()
         poses.append(pose)
         registered.append(k)
         for pid, kp in zip(point_ids[inliers], kps[inliers], strict=True):
-            tracks.observe(cam, int(kp), int(pid), views[k].keypoints[kp])
-        n_new = _triangulate_new_tracks(
-            tracks, (prev, cam), poses, (prev_view, views[k]), pairs, k_mat, max_reprojection_error
+            tracks.observe(cam_k, int(kp), int(pid), views[k].keypoints[kp])
+        n_new = 0
+        for cam in window:  # nearest first
+            n_new += _triangulate_new_tracks(
+                tracks,
+                (cam, cam_k),
+                poses,
+                (views[registered[cam]], views[k]),
+                matches[cam],
+                k_mat,
+                max_reprojection_error,
+            )
+        logger.info(
+            "View %d registered against views %s: %d PnP inliers, %d new points",
+            k,
+            [registered[cam] for cam in window],
+            inliers.sum(),
+            n_new,
         )
-        logger.info("View %d registered: %d PnP inliers, %d new points", k, inliers.sum(), n_new)
 
     return _assemble(tracks, poses, k_mat), registered
 

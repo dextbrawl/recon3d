@@ -43,6 +43,7 @@ class ReconstructionConfig:
     pnp_threshold: float = 2.0  # PnP RANSAC threshold (px)
     max_reprojection_error: float = 2.0  # to keep a newly triangulated point (px)
     min_pnp_inliers: int = 15  # to accept a view as registered
+    window_size: int = 5  # registration window M: registered views matched per new view
     ba_loss: str = "huber"
     ba_f_scale: float = 2.0  # px
     sor_k: int = 20
@@ -112,6 +113,7 @@ def reconstruct(
         pnp_threshold=config.pnp_threshold,
         max_reprojection_error=config.max_reprojection_error,
         min_pnp_inliers=config.min_pnp_inliers,
+        window_size=config.window_size,
     )
     registered = [keyframes[i].index for i in registered_pos]
     logger.info(
