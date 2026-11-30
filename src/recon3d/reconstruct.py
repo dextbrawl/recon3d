@@ -44,6 +44,10 @@ class ReconstructionConfig:
     max_reprojection_error: float = 2.0  # to keep a newly triangulated point (px)
     min_pnp_inliers: int = 15  # to accept a view as registered
     window_size: int = 5  # registration window M: registered views matched per new view
+    init_max_offset: int = 10  # initial pair (0, j) searched for j in 1..init_max_offset
+    init_max_homography_ratio: float = 0.8  # inliers(H) / inliers(E) of the initial pair
+    init_min_angle_deg: float = 2.0  # median triangulation angle of the initial pair
+    init_min_points: int = 100  # valid triangulated points of the initial pair
     ba_loss: str = "huber"
     ba_f_scale: float = 2.0  # px
     sor_k: int = 20
@@ -114,6 +118,10 @@ def reconstruct(
         max_reprojection_error=config.max_reprojection_error,
         min_pnp_inliers=config.min_pnp_inliers,
         window_size=config.window_size,
+        init_max_offset=config.init_max_offset,
+        init_max_homography_ratio=config.init_max_homography_ratio,
+        init_min_angle_deg=config.init_min_angle_deg,
+        init_min_points=config.init_min_points,
     )
     registered = [keyframes[i].index for i in registered_pos]
     logger.info(

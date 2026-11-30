@@ -20,3 +20,9 @@ Si ningún $j$ cumple, se usa el de mayor puntuación y se avisa en el log. La i
 
 - **Escala**: las poses del resultado se entregan en orden temporal y el BA fija la escala final con la línea base entre las dos primeras vistas registradas en el tiempo ($\|t\| = 1$ entre `poses[0]` y `poses[1]`). Si $j > 1$ y la vista 1 se registra, esa línea base es $0 \to 1$ aunque la inicialización haya usado $0 \to j$. Se descartó fijar la escala con el par inicial porque obligaría al BA y a los consumidores a saber cuál fue $j$.
 - El bucle incremental ya no recorre las vistas estrictamente en orden temporal desde la inicialización, por eso la ventana se define por cercanía temporal y no como "últimas registradas".
+
+## Precisiones (2026-11-30, al implementar)
+
+- **Puntuación del caso de reserva**: gana el $j$ que cumple más de los tres criterios; a igualdad, el de mayor ángulo de triangulación mediano.
+- **Inliers de $E$** para el ratio $H/E$: los puntos que devuelve la reconstrucción bi-vista (inliers de MAGSAC++ que pasan la quiralidad). Los de $H$: inliers de `cv2.findHomography` (RANSAC) con el mismo umbral en píxeles.
+- **Escala también a la salida del bucle incremental**: `reconstruct_incremental` reordena poses y observaciones en orden temporal y reescala poses y puntos para que $\|t\| = 1$ entre `poses[0]` y `poses[1]`, así que su resultado ya cumple la convención de ADR-0005 antes del BA.

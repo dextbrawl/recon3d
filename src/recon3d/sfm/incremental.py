@@ -1,7 +1,9 @@
 """Incremental multi-view SfM: grow a reconstruction one keyframe at a time (ADR-0012).
 
 Loop, for views 0..N-1:
-1. Initialization: relative pose of views 0 and 1 (essential matrix, ||t_{0->1}|| = 1).
+1. Initialization (ADR-0016): view 0 and the first partner j in 1..10 with enough
+   baseline and a non-planar scene (essential matrix, ||t_{0->j}|| = 1 internally).
+   Views are then registered in the order 1..j-1, j+1..N-1.
 2. Registration of each new view k against its registration window (ADR-0015): the M
    registered views closest to k in time. Keypoints of k matched to keypoints of the
    window that already belong to a track give 2D-3D correspondences (pooled over the
@@ -9,6 +11,8 @@ Loop, for views 0..N-1:
 3. Mapping: k is triangulated against each window view, nearest first, skipping
    keypoints that already have a 3D point in either view. A track lost in k-1 but seen
    in k-2 is thus extended through PnP instead of being triangulated again.
+4. Output: poses and observations in temporal order, rescaled so that
+   ||t|| = 1 between the first two views in time (ADR-0005).
 """
 
 import logging
@@ -188,6 +192,127 @@ def _window_correspondences(
     return point_ids, kps
 
 
+@dataclass(frozen=True)
+class _InitialPairCandidate:
+    """Two-view geometry of (0, j) and the three quality measures of ADR-0016."""
+
+    j: int
+    pairs: np.ndarray  # matches between view 0 and view j
+    poses: list[CameraPose]  # [I | 0] and view j, ||t|| = 1
+    homography_ratio: float  # inliers of H / inliers of E
+    median_angle_deg: float  # median triangulation angle
+    num_points: int  # triangulated points within the reprojection threshold
+
+    def criteria_met(self, max_ratio: float, min_angle_deg: float, min_points: int) -> int:
+        return (
+            int(self.homography_ratio < max_ratio)
+            + int(self.median_angle_deg >= min_angle_deg)
+            + int(self.num_points >= min_points)
+        )
+
+
+def _median_triangulation_angle_deg(points: np.ndarray, pose_j: CameraPose) -> float:
+    """Median angle between the two viewing rays of each point (camera 0 at the origin)."""
+    rays0 = points
+    rays_j = points - pose_j.optical_center
+    cos = np.sum(rays0 * rays_j, axis=1) / (
+        np.linalg.norm(rays0, axis=1) * np.linalg.norm(rays_j, axis=1)
+    )
+    return float(np.degrees(np.median(np.arccos(np.clip(cos, -1.0, 1.0)))))
+
+
+def _evaluate_initial_pair(
+    views: list[ViewFeatures],
+    j: int,
+    K: np.ndarray,
+    ratio: float,
+    ransac_threshold: float,
+    max_reprojection_error: float,
+) -> _InitialPairCandidate | None:
+    """Two-view reconstruction of (0, j) and its quality; None if it cannot be computed."""
+    pairs = match_features(views[0].descriptors, views[j].descriptors, ratio)
+    if len(pairs) < 8:
+        return None
+    pts0, pts_j = views[0].keypoints[pairs[:, 0]], views[j].keypoints[pairs[:, 1]]
+    try:
+        two_view = estimate_two_view_geometry(pts0, pts_j, K, ransac_threshold=ransac_threshold)
+    except RuntimeError:
+        return None
+    # Inliers of a homography: if H explains the matches about as well as E, the scene is
+    # planar or the motion is a pure rotation, and E (and the pose) is ill-conditioned.
+    _, h_mask = cv2.findHomography(pts0, pts_j, cv2.RANSAC, ransac_threshold)
+    h_inliers = 0 if h_mask is None else int(h_mask.sum())
+    good = two_view.errors < max_reprojection_error
+    return _InitialPairCandidate(
+        j=j,
+        pairs=pairs,
+        poses=list(two_view.poses),
+        homography_ratio=h_inliers / max(len(two_view.points), 1),
+        median_angle_deg=_median_triangulation_angle_deg(two_view.points[good], two_view.poses[1])
+        if good.any()
+        else 0.0,
+        num_points=int(good.sum()),
+    )
+
+
+def _select_initial_pair(
+    views: list[ViewFeatures],
+    K: np.ndarray,
+    ratio: float,
+    ransac_threshold: float,
+    max_reprojection_error: float,
+    max_offset: int,
+    max_homography_ratio: float,
+    min_angle_deg: float,
+    min_points: int,
+) -> _InitialPairCandidate:
+    """First partner j of view 0 meeting the three ADR-0016 criteria, else the best one.
+
+    Best = most criteria met, then largest median triangulation angle.
+
+    Raises:
+        InsufficientMatchesError: if no pair (0, j) can be reconstructed at all.
+    """
+    candidates = []
+    for j in range(1, min(max_offset, len(views) - 1) + 1):
+        cand = _evaluate_initial_pair(views, j, K, ratio, ransac_threshold, max_reprojection_error)
+        if cand is None:
+            logger.info(
+                "Initial pair candidate (0, %d): no two-view geometry (few matches or degenerate)",
+                j,
+            )
+            continue
+        logger.info(
+            "Initial pair candidate (0, %d): H/E %.2f, median angle %.1f deg, %d points",
+            j,
+            cand.homography_ratio,
+            cand.median_angle_deg,
+            cand.num_points,
+        )
+        if cand.criteria_met(max_homography_ratio, min_angle_deg, min_points) == 3:
+            return cand
+        candidates.append(cand)
+    if not candidates:
+        n_matches = len(match_features(views[0].descriptors, views[1].descriptors, ratio))
+        raise InsufficientMatchesError((0, 1), n_matches, 8)
+    best = max(
+        candidates,
+        key=lambda c: (
+            c.criteria_met(max_homography_ratio, min_angle_deg, min_points),
+            c.median_angle_deg,
+        ),
+    )
+    logger.warning(
+        "No initial pair (0, j) meets H/E < %.2f, angle >= %.1f deg and >= %d points; "
+        "using the best one, (0, %d). The recording may lack baseline or texture.",
+        max_homography_ratio,
+        min_angle_deg,
+        min_points,
+        best.j,
+    )
+    return best
+
+
 def reconstruct_incremental(
     views: list[ViewFeatures],
     K: np.ndarray,
@@ -197,6 +322,10 @@ def reconstruct_incremental(
     max_reprojection_error: float = 2.0,
     min_pnp_inliers: int = 15,
     window_size: int = 5,
+    init_max_offset: int = 10,
+    init_max_homography_ratio: float = 0.8,
+    init_min_angle_deg: float = 2.0,
+    init_min_points: int = 100,
 ) -> tuple[ReconstructionResult, list[int]]:
     """Reconstructs cameras and sparse points from a sequence of keyframe features.
 
@@ -213,42 +342,51 @@ def reconstruct_incremental(
         max_reprojection_error: Max error (px) for a newly triangulated point to be kept.
         min_pnp_inliers: Minimum PnP inliers to accept a view as registered.
         window_size: M, number of registered views each new view is matched against.
+        init_max_offset: initial pair partners j are searched in 1..init_max_offset.
+        init_max_homography_ratio: max inliers(H) / inliers(E) of the initial pair.
+        init_min_angle_deg: min median triangulation angle of the initial pair.
+        init_min_points: min valid triangulated points of the initial pair.
 
     Returns:
-        (result, registered): ReconstructionResult with poses of registered views (in
-        order), points, per-point mean reprojection errors, colors and observations
-        (`camera_idx` indexes `result.poses`); and the input indices of those views.
+        (result, registered): ReconstructionResult with poses of registered views in
+        temporal order (||t|| = 1 between poses[0] and poses[1]), points, per-point mean
+        reprojection errors, colors and observations (`camera_idx` indexes
+        `result.poses`); and the input indices of those views, sorted.
 
     Raises:
         ValueError: if fewer than 2 views are given.
-        InsufficientMatchesError: if the initial pair has too few matches.
+        InsufficientMatchesError: if no initial pair (0, j) has enough matches.
     """
     if len(views) < 2:
         raise ValueError(f"At least 2 views are required, got {len(views)}")
     k_mat = np.asarray(K, dtype=np.float64)
 
     # 1. Initialization: relative pose only; points are (re)created by the mapping step.
-    pairs = match_features(views[0].descriptors, views[1].descriptors, ratio)
-    if len(pairs) < 5:
-        raise InsufficientMatchesError((0, 1), len(pairs), 5)
-    init = estimate_two_view_geometry(
-        views[0].keypoints[pairs[:, 0]],
-        views[1].keypoints[pairs[:, 1]],
+    init = _select_initial_pair(
+        views,
         k_mat,
-        ransac_threshold=ransac_threshold,
+        ratio,
+        ransac_threshold,
+        max_reprojection_error,
+        init_max_offset,
+        init_max_homography_ratio,
+        init_min_angle_deg,
+        init_min_points,
     )
+    j = init.j
     poses = list(init.poses)
-    registered = [0, 1]
+    registered = [0, j]
     tracks = _TrackBuilder()
     tracks.add_camera()
     tracks.add_camera()
     n_new = _triangulate_new_tracks(
-        tracks, (0, 1), poses, (views[0], views[1]), pairs, k_mat, max_reprojection_error
+        tracks, (0, 1), poses, (views[0], views[j]), init.pairs, k_mat, max_reprojection_error
     )
-    logger.info("Initial pair (0, 1): %d points", n_new)
+    logger.info("Initial pair (0, %d): %d points", j, n_new)
 
     # 2-3. Register each remaining view against its window, then map against it.
-    for k in range(2, len(views)):
+    remaining = [*range(1, j), *range(j + 1, len(views))]
+    for k in remaining:
         window = _registration_window(registered, k, window_size)
         matches = {
             cam: match_features(views[registered[cam]].descriptors, views[k].descriptors, ratio)
@@ -294,7 +432,7 @@ def reconstruct_incremental(
             n_new,
         )
 
-    return _assemble(tracks, poses, k_mat), registered
+    return _temporal_order(_assemble(tracks, poses, k_mat), registered)
 
 
 def _assemble(
@@ -316,3 +454,31 @@ def _assemble(
         colors=np.array(tracks.colors, dtype=np.uint8).reshape(-1, 3),
         observations=obs,
     )
+
+
+def _temporal_order(
+    result: ReconstructionResult, registered: list[int]
+) -> tuple[ReconstructionResult, list[int]]:
+    """Reorders cameras by view index and fixes the scale on the first two of them.
+
+    The loop stores cameras in registration order (0, j, 1, ..., j-1, j+1, ...). Consumers
+    expect temporal order, with ||t|| = 1 between poses[0] (view 0, [I | 0]) and poses[1]
+    (ADR-0005, ADR-0016). Rescaling moves every t and point by the same factor, so the
+    reprojection errors do not change.
+    """
+    order = np.argsort(registered)
+    new_cam = np.empty(len(order), dtype=np.int64)
+    new_cam[order] = np.arange(len(order))
+    scale = 1.0 / np.linalg.norm(result.poses[order[1]].t)
+    poses = [CameraPose(R=result.poses[c].R, t=result.poses[c].t * scale) for c in order]
+    obs = result.observations
+    reordered = ReconstructionResult(
+        points=result.points * scale,
+        errors=result.errors,
+        poses=poses,
+        colors=result.colors,
+        observations=Observations(
+            camera_idx=new_cam[obs.camera_idx], point_idx=obs.point_idx, uv=obs.uv
+        ),
+    )
+    return reordered, sorted(registered)

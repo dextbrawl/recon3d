@@ -1,3 +1,5 @@
+import logging
+
 import numpy as np
 import pytest
 
@@ -205,3 +207,68 @@ def test_window_size_is_a_parameter(window_size):
     _, registered = reconstruct_incremental(views, scene.K, window_size=window_size)
 
     assert registered == [0, 1, 2, 3, 4]
+
+
+# --- Initial pair selection (ADR-0016) ---
+
+
+def _scene_with_near_duplicate_view1(num_cameras: int = 7, seed: int = 6) -> SyntheticScene:
+    """Orbital scene where view 1 sits 1 cm from view 0 (almost no baseline)."""
+    base = SyntheticScene.create(num_cameras=num_cameras, num_points=200, shape="sphere", seed=seed)
+    poses = list(base.poses)
+    poses[1] = CameraPose(R=poses[0].R, t=poses[0].t + np.array([0.01, 0.0, 0.0]))
+    projections = [pose.project(base.points_3d, base.K) for pose in poses]
+    return SyntheticScene(points_3d=base.points_3d, poses=poses, K=base.K, projections=projections)
+
+
+def _initial_pair_from_log(caplog) -> str:
+    return next(
+        r.getMessage() for r in caplog.records if r.getMessage().startswith("Initial pair (")
+    )
+
+
+def test_near_zero_baseline_first_pair_picks_a_later_partner(caplog):
+    scene = _scene_with_near_duplicate_view1()
+    views, _ = _synthetic_views(scene, pixel_noise=0.3, seed=6)
+
+    with caplog.at_level(logging.INFO, logger="recon3d.sfm.incremental"):
+        result, registered = reconstruct_incremental(views, scene.K)
+
+    assert "(0, 1)" not in _initial_pair_from_log(caplog)
+    # Every view registers, and poses come back in temporal order.
+    assert registered == list(range(7))
+    assert len(result.poses) == 7
+    for pose in result.poses:
+        _assert_so3(pose.R)
+    # Scale gauge on the first two views in time (ADR-0005/0016), not on the initial pair.
+    assert np.allclose(result.poses[0].R, np.eye(3)) and np.allclose(result.poses[0].t, 0.0)
+    assert np.isclose(np.linalg.norm(result.poses[1].t), 1.0)
+    # Trajectory matches ground truth up to a similarity.
+    ate = absolute_trajectory_error(result.poses, list(scene.poses))
+    assert ate.rmse < 0.02 * np.linalg.norm(scene.poses[2].optical_center)
+    # Observations index the temporally ordered poses.
+    assert result.observations.camera_idx.max() == 6
+
+
+def test_good_first_pair_keeps_view_1_as_partner(caplog):
+    scene = SyntheticScene.create(num_cameras=5, num_points=200, shape="sphere", seed=1)
+    views, _ = _synthetic_views(scene)
+
+    with caplog.at_level(logging.INFO, logger="recon3d.sfm.incremental"):
+        _, registered = reconstruct_incremental(views, scene.K)
+
+    assert "(0, 1)" in _initial_pair_from_log(caplog)
+    assert registered == [0, 1, 2, 3, 4]
+
+
+def test_no_candidate_meets_criteria_falls_back_with_a_warning(caplog):
+    scene = SyntheticScene.create(num_cameras=5, num_points=200, shape="sphere", seed=1)
+    views, _ = _synthetic_views(scene)
+
+    with caplog.at_level(logging.INFO, logger="recon3d.sfm.incremental"):
+        result, registered = reconstruct_incremental(views, scene.K, init_min_points=10_000)
+
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert any("initial pair" in r.getMessage().lower() for r in warnings)
+    assert registered == [0, 1, 2, 3, 4]
+    assert np.isclose(np.linalg.norm(result.poses[1].t), 1.0)
