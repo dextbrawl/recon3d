@@ -45,11 +45,11 @@ def test_two_view_invariants_zero_noise():
     assert np.isclose(np.linalg.norm(pose1.t), 1.0, atol=1e-10)
     assert np.isclose(np.linalg.norm(pose1.optical_center), 1.0, atol=1e-10)
 
-    # Recovery matches ground truth within numerical precision
+    # Recovery matches ground truth up to USAC's single-precision accuracy (ADR-0014)
     gt_pose1 = scene.poses[1]
-    assert np.allclose(pose1.R, gt_pose1.R, atol=1e-6)
-    assert np.allclose(pose1.t, gt_pose1.t, atol=1e-6)
-    assert np.allclose(result.camera_centers[1], gt_pose1.optical_center, atol=1e-6)
+    assert np.allclose(pose1.R, gt_pose1.R, atol=1e-5)
+    assert np.allclose(pose1.t, gt_pose1.t, atol=1e-5)
+    assert np.allclose(result.camera_centers[1], gt_pose1.optical_center, atol=1e-5)
 
     # Invariant 3: Strict Cheirality (Z > 0 in both cameras for 100% of points)
     assert result.points.shape == (100, 3)
@@ -58,12 +58,12 @@ def test_two_view_invariants_zero_noise():
     assert np.all(pts_c0[:, 2] > 0.0)
     assert np.all(pts_c1[:, 2] > 0.0)
 
-    # Reconstructed 3D points match ground truth exactly
-    assert np.allclose(result.points, scene.points_3d, atol=1e-5)
+    # Reconstructed 3D points match ground truth (ADR-0014 tolerance)
+    assert np.allclose(result.points, scene.points_3d, atol=1e-4)
 
-    # Invariant 4: Reprojection residuals near zero (< 1e-5 px)
+    # Invariant 4: Reprojection residuals near zero (< 1e-3 px)
     assert result.errors.shape == (100,)
-    assert np.all(result.errors < 1e-5)
+    assert np.all(result.errors < 1e-3)
 
     # Invariant 5: Epipolar constraint x_1_norm^T @ E @ x_0_norm = 0
     t_skew = np.array(
@@ -174,3 +174,75 @@ def test_ransac_recovers_pose_with_noise_and_outliers():
 
     # Residuals of kept points stay within the RANSAC noise regime
     assert np.median(result.errors) < 1.0
+
+
+def _near_planar_correspondences(
+    relief: float = 0.05, num_points: int = 300, noise_std: float = 0.5, seed: int = 0
+):
+    """A 1 m x 1 m plane facing camera 0 with +-relief depth jitter (a book seen head-on).
+
+    Returns (pts0, pts1, K, gt_pose1) with Gaussian pixel noise on both views.
+    """
+    from recon3d.sfm.synthetic import generate_orbital_cameras
+
+    rng = np.random.default_rng(seed)
+    distance = 3.0
+    poses, K = generate_orbital_cameras(2, radius=distance, target=(0.0, 0.0, distance))
+    xy = rng.uniform(-0.5, 0.5, size=(num_points, 2))
+    z = distance + rng.uniform(-relief, relief, size=num_points)
+    points_3d = np.column_stack([xy, z])
+    pts0 = poses[0].project(points_3d, K) + rng.normal(0.0, noise_std, (num_points, 2))
+    pts1 = poses[1].project(points_3d, K) + rng.normal(0.0, noise_std, (num_points, 2))
+    return pts0, pts1, K, poses[1]
+
+
+def _reference_eight_point_essential(pts0: np.ndarray, pts1: np.ndarray, K: np.ndarray):
+    """Linear 8-point estimate of E (the refit removed by ADR-0014), kept here as evidence."""
+    k_inv = np.linalg.inv(K)
+    x0 = np.column_stack([pts0, np.ones(len(pts0))]) @ k_inv.T
+    x1 = np.column_stack([pts1, np.ones(len(pts1))]) @ k_inv.T
+    A = np.einsum("ni,nj->nij", x1, x0).reshape(-1, 9)
+    _, _, vt = np.linalg.svd(A)
+    u, _, vt = np.linalg.svd(vt[-1].reshape(3, 3))
+    return u @ np.diag([1.0, 1.0, 0.0]) @ vt
+
+
+def _translation_angle_deg(t_a: np.ndarray, t_b: np.ndarray) -> float:
+    return float(np.degrees(np.arccos(np.clip(np.dot(t_a, t_b), -1.0, 1.0))))
+
+
+def test_near_planar_scene_recovers_pose():
+    """ADR-0014: on a near-planar object the MAGSAC++ pose is correct (no 8-point refit)."""
+    pts0, pts1, K, gt_pose1 = _near_planar_correspondences()
+
+    result = estimate_two_view_geometry(pts0, pts1, K, ransac_threshold=1.0)
+    pose1 = result.poses[1]
+
+    assert np.allclose(pose1.R.T @ pose1.R, np.eye(3), atol=1e-10)
+    assert np.isclose(np.linalg.det(pose1.R), 1.0, atol=1e-10)
+    assert _rotation_angle_deg(pose1.R, gt_pose1.R) < 1.0
+    assert _translation_angle_deg(pose1.t, gt_pose1.t) < 3.0
+
+    # Chirality: every triangulated point is in front of both cameras
+    assert np.all(result.points[:, 2] > 0.0)
+    assert np.all(pose1.transform(result.points)[:, 2] > 0.0)
+    assert len(result.points) > 0.8 * len(pts0)
+
+
+def test_eight_point_refit_degenerates_on_near_planar_scene():
+    """Documents why ADR-0014 removed the refit: linear 8-point breaks on near-planar inliers."""
+    import cv2
+
+    pts0, pts1, K, gt_pose1 = _near_planar_correspondences()
+    E, mask = cv2.findEssentialMat(pts0, pts1, K, method=cv2.USAC_MAGSAC, threshold=1.0)
+    inliers = mask.ravel() > 0
+
+    E_8pt = _reference_eight_point_essential(pts0[inliers], pts1[inliers], K)
+    _, R_8pt, t_8pt, _ = cv2.recoverPose(E_8pt, pts0, pts1, K, mask=mask.copy())
+    t_8pt = t_8pt.ravel() / np.linalg.norm(t_8pt)
+
+    # The refit pose is grossly wrong, in rotation or in baseline direction
+    assert (
+        _rotation_angle_deg(R_8pt, gt_pose1.R) > 5.0
+        or _translation_angle_deg(t_8pt, gt_pose1.t) > 20.0
+    )

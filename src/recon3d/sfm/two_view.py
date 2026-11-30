@@ -78,28 +78,6 @@ def evaluate_pose_chirality(
     return int(mask.sum()), mask
 
 
-def _eight_point_essential(pts0: np.ndarray, pts1: np.ndarray, K: np.ndarray) -> np.ndarray:
-    """Linear least-squares estimate of E from >= 8 inlier correspondences (float64).
-
-    Each correspondence in normalized coordinates x = K^-1 [u, v, 1]^T gives one linear
-    equation x1^T E x0 = 0 in the 9 entries of E. The SVD null vector of the stacked
-    system is the least-squares solution, which is then projected onto the essential
-    manifold (singular values (1, 1, 0)).
-
-    Used after robust inlier classification because OpenCV's USAC paths refine in single
-    precision; this keeps zero-noise recovery exact to machine precision.
-    """
-    k_inv = np.linalg.inv(K)
-    x0 = np.column_stack([pts0, np.ones(len(pts0))]) @ k_inv.T
-    x1 = np.column_stack([pts1, np.ones(len(pts1))]) @ k_inv.T
-    # Row n of A is vec(x1_n x0_n^T), so A @ vec(E) stacks x1_n^T E x0_n
-    A = np.einsum("ni,nj->nij", x1, x0).reshape(-1, 9)
-    _, _, vt = np.linalg.svd(A)
-    E = vt[-1].reshape(3, 3)
-    u, _, vt = np.linalg.svd(E)
-    return u @ np.diag([1.0, 1.0, 0.0]) @ vt
-
-
 def estimate_two_view_geometry(
     points0: np.ndarray,
     points1: np.ndarray,
@@ -122,7 +100,9 @@ def estimate_two_view_geometry(
         max_iters: Maximum RANSAC iterations.
         method: OpenCV robust estimator for E. Defaults to MAGSAC++ (`cv2.USAC_MAGSAC`),
             a 5-point RANSAC variant with local optimization that is markedly more
-            accurate than plain `cv2.RANSAC` under pixel noise.
+            accurate than plain `cv2.RANSAC` under pixel noise. Its E is used as is: a
+            linear 8-point refit degenerates on near-planar scenes (ADR-0014), and fine
+            accuracy is left to bundle adjustment.
 
     Returns:
         ReconstructionResult with camera poses T_0, T_1, 3D points, and reprojection errors.
@@ -164,11 +144,6 @@ def estimate_two_view_geometry(
     # In case multiple 3x3 solutions were returned stacked vertically
     if E.shape[0] > 3:
         E = E[:3, :3]
-
-    # 1b. Least-squares refit of E on all inliers (the robust estimator only classifies them)
-    inliers_e = mask_e.ravel() > 0
-    if inliers_e.sum() >= 8:
-        E = _eight_point_essential(pts0[inliers_e], pts1[inliers_e], k_mat)
 
     # 2. Decompose E and recover pose with chirality check (Z > 0)
     num_inliers, R_rec, t_rec, mask_pose = cv2.recoverPose(
