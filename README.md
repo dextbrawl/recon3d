@@ -1,16 +1,72 @@
 # recon3d
 
+[![CI](https://github.com/dextbrawl/recon3d/actions/workflows/ci.yml/badge.svg)](https://github.com/dextbrawl/recon3d/actions/workflows/ci.yml)
+[![Licencia: MIT](https://img.shields.io/badge/licencia-MIT-blue.svg)](LICENSE)
+![Python 3.12](https://img.shields.io/badge/python-3.12-blue.svg)
+
+```text
+       .  *  .
+     .- [ objeto ] -.
+   /  3D <- 2D  <-   \
+  '-------------------'
+        ☐ PLY / NPZ
+```
+
 Reconstrucción 3D monocular de un objeto a partir de vídeo. El programa calcula una **nube de puntos 3D** del objeto, sin el fondo, y la exporta a PLY, NPZ y `metadata.json`.
 
-Primero se hace con visión clásica (Structure from Motion con OpenCV). Los modelos aprendidos vendrán después. Es un proyecto de aprendizaje, así que el código prioriza la claridad.
+Usa visión clásica: Structure from Motion con OpenCV, SciPy y NumPy, sin redes neuronales. Es un proyecto de aprendizaje, así que el código prioriza la claridad, y cada decisión de diseño está documentada en un [ADR](docs/adr/).
 
+Proyecto de aprendizaje creado por Nicolás Sánchez Álvarez, inspirado y creado para el trabajo de David Sánchez.
+
+- [Cómo funciona](#cómo-funciona)
+- [Resultados con vídeo real](#resultados-con-vídeo-real)
 - [Instalación](#instalación)
 - [Probar lo que ya funciona (demo sintética)](#probar-lo-que-ya-funciona-demo-sintética)
 - [Tutorial: calibrar la cámara](#tutorial-calibrar-la-cámara)
 - [Tutorial: grabar el objeto](#tutorial-grabar-el-objeto)
+- [Tutorial: comprobar la ingesta de tu vídeo](#tutorial-comprobar-la-ingesta-de-tu-vídeo)
 - [Tutorial: reconstruir tu vídeo](#tutorial-reconstruir-tu-vídeo)
-- [Estado del proyecto](#estado-del-proyecto)
+- [Limitaciones conocidas](#limitaciones-conocidas)
+- [Estructura del código](#estructura-del-código)
 - [Desarrollo](#desarrollo)
+
+---
+
+## Cómo funciona
+
+```mermaid
+flowchart LR
+    V["Vídeo + calibración"] --> I["Ingesta<br/>desdistorsión, máscara,<br/>nitidez, fotogramas clave"]
+    I --> F["SIFT en la máscara<br/>+ ratio test"]
+    F --> P["Par inicial<br/>MAGSAC++ → E → pose"]
+    P --> R["Registro incremental<br/>PnP + triangulación<br/>(ventana de 5 vistas)"]
+    R --> B["Bundle Adjustment<br/>global (Huber)"]
+    B --> O["Filtro de outliers"]
+    O --> E["PLY / NPZ /<br/>metadata.json"]
+```
+
+1. **Ingesta**: se quita la distorsión de la lente con la calibración, se separa el objeto del fondo (por color HSV o GrabCut), se descartan los fotogramas borrosos y se eligen fotogramas clave por flujo óptico. Nitidez y flujo se miden **dentro de la máscara**, así que funciona tanto moviendo la cámara como con el objeto en un plato giratorio ([ADR-0010](docs/adr/0010-risks-capture-assumptions-and-mitigations.md)).
+2. **Par inicial**: se busca, entre las 10 primeras vistas, una pareja para la vista 0 con línea base suficiente y que no sea un plano ni una rotación pura ([ADR-0016](docs/adr/0016-initial-pair-selection.md)). Su pose sale de la matriz esencial estimada con MAGSAC++ ([ADR-0014](docs/adr/0014-essential-matrix-without-linear-refit.md)).
+3. **Registro incremental**: cada vista nueva se sitúa con PnP + RANSAC contra los puntos 3D de las 5 vistas registradas más cercanas en el tiempo, y añade puntos nuevos por triangulación ([ADR-0015](docs/adr/0015-registration-window-and-track-merging.md)).
+4. **Bundle Adjustment**: refina a la vez todas las cámaras y puntos minimizando el error de reproyección, con jacobiano disperso y pérdida robusta de Huber ([ADR-0017](docs/adr/0017-bundle-adjustment-stopping-criterion.md)).
+5. **Filtro y exportación**: se quitan los puntos aislados y se escriben la nube y los metadatos.
+
+Convenciones: pose mundo→cámara $X_c = R X_w + t$, escala relativa con la primera línea base $\|t_{0 \to 1}\| = 1$ ([ADR-0005](docs/adr/0005-geometric-conventions.md)).
+
+---
+
+## Resultados con vídeo real
+
+Un libro sobre un plato giratorio delante de un fondo verde, grabado con la webcam de un MacBook (1280×720). Medido con `scripts/benchmark_videos.py`:
+
+| Vídeo | Fotogramas clave | Vistas registradas | Puntos | Error de reproyección (RMSE) | Giro reconstruido | Tiempo |
+|---|---|---|---|---|---|---|
+| libro2 | 93 | 59 (63 %) | 12 382 | 0,34 px | 236° | 40 s |
+| libro3 | 77 | 34 (44 %) | 4 858 | 0,31 px | 145° | 13 s |
+
+Lo que se registra queda muy bien ajustado (error por debajo de medio píxel), pero aún no se reconstruye la vuelta completa: ver [limitaciones conocidas](#limitaciones-conocidas).
+
+Con escenas sintéticas, donde se conoce la verdad, los tests comprueban invariantes geométricos (restricción epipolar, quiralidad, ortonormalidad de $R$, error de reproyección) y, tras alinear con Sim(3), el error de trayectoria (ATE) y de rotación ([ADR-0008](docs/adr/0008-testing-strategy-synthetic-invariants.md)).
 
 ---
 
@@ -158,7 +214,7 @@ Con **los mismos ajustes** de la calibración (misma resolución, lente, enfoque
 
 **El objeto**:
 
-- Rígido y quieto, con **mucha textura**: dibujos, letras o superficies rugosas.
+- Rígido (que no se deforme), con **mucha textura** por todas sus caras: dibujos, letras o superficies rugosas.
 - Evita objetos brillantes, transparentes o de un solo color liso. El método se basa en encontrar puntos reconocibles en la superficie.
 - Tamaño cómodo: de una taza a una caja de zapatos.
 
@@ -167,14 +223,15 @@ Con **los mismos ajustes** de la calibración (misma resolución, lente, enfoque
 - Fondo **liso y de un color que contraste** con el objeto (una cartulina o una sábana lisa). La segmentación clásica separa el objeto del fondo por color.
 - Luz difusa y uniforme, sin sombras duras ni reflejos.
 
-**La grabación (vídeo orbital)**:
+**La grabación**, de una de estas dos formas:
 
-- **Mueve tú la cámara alrededor del objeto**. No gires el objeto ni uses una plataforma giratoria: el fondo quieto confundiría el cálculo de movimiento.
-- Una vuelta completa (~360°) **lenta y continua**, de 30–60 s, a distancia y altura más o menos constantes.
+- **Cámara alrededor del objeto**: una vuelta completa (~360°) **lenta y continua**, de 30–60 s, a distancia y altura más o menos constantes.
+- **Cámara quieta y objeto en un plato giratorio**: funciona porque el fondo liso queda fuera de la máscara y no aporta puntos. El plato debe girar **despacio** (una vuelta en 30–60 s) y el fondo tiene que ser uniforme.
+
+En los dos casos:
+
 - El objeto debe ocupar entre ⅓ y ½ de la imagen y estar siempre entero dentro.
 - Guárdalo en `data/`, por ejemplo `data/object_orbit.mov`.
-
-**Para la prueba de dos vistas (Ticket 5)**: extrae dos fotogramas de **ese mismo vídeo**, separados unos 10–20° de giro. No hagas fotos en modo *Foto*, porque tendrían otra `K`.
 
 No hace falta dibujar máscaras a mano: la ingesta separa el objeto del fondo (siguiente tutorial).
 
@@ -198,8 +255,8 @@ El script hace, en orden:
    - `--hsv-bg h,s,v:h,s,v`: das el rango de color **del fondo** en HSV (H va de 0 a 179) y se considera objeto todo lo demás. Por ejemplo, una cartulina verde ≈ `35,60,40:85,255,255` y una azul ≈ `95,60,40:130,255,255`.
    - `--grabcut x,y,ancho,alto`: das una caja que contiene el objeto en **todos** los fotogramas.
    - Sin ninguna de las dos opciones se usa la imagen entera.
-4. Descarta los fotogramas borrosos. El script imprime la nitidez de cada fotograma: si descarta demasiados, baja `--blur-threshold` (por defecto 100). El valor adecuado depende de la resolución y de la textura.
-5. Conserva como fotogramas clave solo los que se han movido al menos `--min-flow` píxeles (por defecto 5) respecto al anterior. Avisa si el movimiento parece una rotación pura de la cámara, sin desplazamiento, porque esa vista no da profundidad.
+4. Descarta los fotogramas borrosos, midiendo la nitidez **solo dentro de la máscara**, y los fotogramas en los que el objeto ocupa menos del 1 % de la imagen. El script imprime la nitidez de cada fotograma: si descarta demasiados, baja `--blur-threshold` (por defecto 100). El valor adecuado depende de la resolución y de la textura.
+5. Conserva como fotogramas clave solo los que se han movido al menos `--min-flow` píxeles (por defecto 5) respecto al anterior, midiendo el flujo óptico del objeto. Avisa si el movimiento parece una rotación pura, sin desplazamiento, porque esa vista no da profundidad.
 
 En `output/ingest/` encontrarás cada fotograma clave y una versión con el fondo oscurecido. **Comprueba que el objeto está entero y que no sobra fondo**. Si no es así, ajusta el rango HSV o la caja.
 
@@ -219,44 +276,48 @@ Escribe `reconstruction.ply`, `reconstruction.npz` y `metadata.json` en `output/
 
 ---
 
-## Estado del proyecto
+## Limitaciones conocidas
 
-El plan completo y su estado está en el [issue #1 (MVP Spec)](https://github.com/dextbrawl/recon3d/issues/1) y en sus sub-issues.
+- **La cadena se corta**: si varias vistas seguidas ven poca textura (por ejemplo, el canto blanco de un libro), PnP no encuentra suficientes correspondencias 2D-3D y el resto del vídeo no se registra. Una grabación más lenta y un objeto con textura por todas partes ayudan mucho.
+- **Deriva en 360°**: sin cierre de bucle, el error se acumula a lo largo de la vuelta y el final no encaja exactamente con el principio (se ve como superficies duplicadas desde arriba). Ver [#27](https://github.com/dextbrawl/recon3d/issues/27).
+- **Escala relativa**: la nube no está en metros. Se puede escalar con un factor global si se mide algo del objeto.
+- **Segmentación clásica**: separar por color exige un fondo liso que contraste. La segmentación aprendida (SAM) y los modelos feed-forward (DUSt3R, MASt3R, VGGT) son el segundo carril del proyecto ([#20](https://github.com/dextbrawl/recon3d/issues/20)).
 
-**Hecho** (validado con tests sintéticos: 105 en verde):
+---
+
+## Estructura del código
 
 | Módulo | Qué hace |
 |---|---|
 | `recon3d.calibrate` | Calibra la cámara con un tablero de ajedrez y guarda y lee `calibration.json` |
-| `recon3d.sfm` | Generador de escenas sintéticas, geometría de dos vistas (MAGSAC++ + reajuste lineal, [ADR-0011](docs/adr/0011-robust-essential-matrix-magsac-plus-linear-refit.md)), triangulación y pose de vistas nuevas (PnP + RANSAC) |
 | `recon3d.ingest` | Lee el vídeo, quita la distorsión, separa el objeto del fondo (HSV o GrabCut), descarta fotogramas borrosos y elige fotogramas clave por flujo óptico |
 | `recon3d.sfm.matching` | SIFT restringido a la máscara, ratio test de Lowe y error claro (`InsufficientMatchesError`) si hay menos de 50 inliers |
-| `recon3d.sfm.incremental` | Bucle multi-vista: registro de vistas nuevas con PnP y pistas de visibilidad ([ADR-0012](docs/adr/0012-point-tracks-observation-table.md)) |
+| `recon3d.sfm.two_view` | Matriz esencial con MAGSAC++, desambiguación por quiralidad y triangulación |
+| `recon3d.sfm.pnp` | Pose de una vista nueva con PnP + RANSAC y refinamiento LM |
+| `recon3d.sfm.incremental` | Par inicial, registro con ventana y pistas de visibilidad ([ADR-0012](docs/adr/0012-point-tracks-observation-table.md)) |
 | `recon3d.sfm.bundle_adjustment` | Bundle Adjustment global con jacobiano disperso y pérdida Huber |
 | `recon3d.reconstruct` | Pipeline completo: fotogramas clave → nube exportada ([ADR-0013](docs/adr/0013-pipeline-orchestrator-and-synthetic-clip.md)) |
-| `recon3d.ingest.synthetic_clip` | Imágenes sintéticas renderizadas por trazado de rayos, con ground truth |
-| `recon3d.eval` | Alineación Sim(3) (Umeyama), ATE, error de rotación y distancia de Chamfer |
 | `recon3d.filter` | Eliminación estadística de puntos 3D aislados |
 | `recon3d.export` | PLY binario, `.npz`, `metadata.json` y acceso a los arrays en memoria |
-| `scripts/` | `calibrate_camera.py`, `demo_synthetic.py` (y `--clip`), `ingest_video.py` y `reconstruct_video.py` |
-
-**Pendiente**, en orden aproximado:
-
-1. **Calibración y vídeo reales** (#3, lo haces tú). Desbloquea lo siguiente.
-2. **Dos vistas con tus fotogramas reales** (#6) y **pipeline completo sobre tu vídeo** (#14, lo validas tú con `reconstruct_video.py`).
+| `recon3d.eval` | Alineación Sim(3) (Umeyama), ATE, error de rotación y distancia de Chamfer |
+| `recon3d.benchmark` | Resume cada ejecución en una fila de la tabla de métricas |
+| `recon3d.ingest.synthetic_clip` | Imágenes sintéticas renderizadas por trazado de rayos, con ground truth |
+| `scripts/` | `calibrate_camera.py`, `demo_synthetic.py`, `ingest_video.py`, `reconstruct_video.py` y `benchmark_videos.py` |
 
 ---
 
 ## Desarrollo
 
 ```bash
-uv run pytest && uv run ruff check .     # verificación completa
+uv run pytest && uv run ruff check .     # verificación completa (la misma que ejecuta el CI)
 uv run ruff format .                     # formatear
 ```
 
 - Las decisiones de diseño están en [`docs/adr/`](docs/adr/) y el vocabulario en [`GLOSSARY.md`](GLOSSARY.md).
 - Flujo de trabajo: grilling → spec → tickets (GitHub issues) → TDD → verificación → revisión.
-- Rama de integración actual: `mvp/classical-sfm`.
+- Vídeos, imágenes y nubes de puntos se quedan fuera de git (`data/` y `output/`).
+
+---
 
 ## Licencia
 
