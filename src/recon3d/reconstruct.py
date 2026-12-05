@@ -50,6 +50,8 @@ class ReconstructionConfig:
     init_min_points: int = 100  # valid triangulated points of the initial pair
     ba_loss: str = "huber"
     ba_f_scale: float = 2.0  # px
+    ba_ftol: float = 1e-5  # BA stopping tolerance (ADR-0017)
+    ba_max_nfev: int | None = 200  # BA evaluations cap per stage (ADR-0017)
     sor_k: int = 20
     sor_alpha: float = 2.0
 
@@ -131,7 +133,14 @@ def reconstruct(
         len(raw.points),
     )
 
-    refined, ba_report = bundle_adjust(raw, K, loss=config.ba_loss, f_scale=config.ba_f_scale)
+    refined, ba_report = bundle_adjust(
+        raw,
+        K,
+        loss=config.ba_loss,
+        f_scale=config.ba_f_scale,
+        ftol=config.ba_ftol,
+        max_nfev=config.ba_max_nfev,
+    )
     logger.info(
         "Bundle Adjustment: RMSE %.3f -> %.3f px (%d evaluations)",
         ba_report.initial_rmse,

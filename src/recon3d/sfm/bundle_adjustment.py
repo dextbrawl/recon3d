@@ -15,6 +15,11 @@ of every observation (ADR-0012 table). Design choices:
 - Scale gauge: the reprojection cost is invariant to a global scale. ||t_1|| is left
   free during optimization and the whole scene is divided by ||t_1|| at the end, which
   restores ||t_{0->1}|| = 1 exactly without changing the cost.
+- Stopping (ADR-0017): ftol = 1e-5 and at most 200 evaluations per stage. On real video
+  (~15k-37k parameters) the optimum is reached in ~50-150 evaluations; past it, inexact
+  TRF/lsmr steps keep lowering the cost by ~1e-6 per step while drifting along a
+  near-flat valley, so SciPy's default ftol = 1e-8 (with no cap) ran for ~35 minutes
+  without lowering the RMSE.
 """
 
 from dataclasses import dataclass
@@ -116,7 +121,8 @@ def bundle_adjust(
     K: np.ndarray,
     loss: str = "huber",
     f_scale: float = 2.0,
-    max_nfev: int | None = None,
+    ftol: float = 1e-5,
+    max_nfev: int | None = 200,
 ) -> tuple[ReconstructionResult, BundleAdjustmentReport]:
     """Refines poses and points of a reconstruction by minimizing reprojection error.
 
@@ -126,7 +132,9 @@ def bundle_adjust(
         K: (3, 3) intrinsic matrix (D = 0).
         loss: SciPy robust loss ('huber', 'soft_l1', 'linear', ...).
         f_scale: Inlier residual scale of the robust loss, in pixels (about 2-3 sigma).
-        max_nfev: Optional cap on function evaluations.
+        ftol: Relative cost decrease below which each stage stops (SciPy's ftol).
+        max_nfev: Cap on function evaluations per stage (None = SciPy's default, 100 x
+            number of parameters).
 
     Returns:
         (refined, report): new ReconstructionResult with refined poses and points, the
@@ -155,14 +163,21 @@ def bundle_adjust(
         num_cameras, len(result.points), obs.camera_idx, obs.point_idx
     )
     solve = partial(
-        least_squares, _residuals, jac_sparsity=sparsity, x_scale="jac", method="trf", args=args
+        least_squares,
+        _residuals,
+        jac_sparsity=sparsity,
+        x_scale="jac",
+        method="trf",
+        ftol=ftol,
+        max_nfev=max_nfev,
+        args=args,
     )
     # Stage 1 (only for robust losses): plain least squares from the initial guess. With
     # residuals far above f_scale, every observation sits in the robust regime and the
     # robust solver crawls; a linear warm start brings them near the noise level first.
-    x_start = x0 if loss == "linear" else solve(x0, max_nfev=max_nfev).x
+    x_start = x0 if loss == "linear" else solve(x0).x
     # Stage 2: the requested (robust) loss.
-    solution = solve(x_start, loss=loss, f_scale=f_scale, max_nfev=max_nfev)
+    solution = solve(x_start, loss=loss, f_scale=f_scale)
 
     r0 = _residuals(x0, *args)
     r1 = solution.fun

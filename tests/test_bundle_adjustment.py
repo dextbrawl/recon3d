@@ -125,3 +125,37 @@ def test_refines_output_of_incremental_loop():
     assert report.final_rmse < 0.6
     assert np.isclose(np.linalg.norm(refined.poses[1].t), 1.0, atol=1e-12)
     assert len(refined.points) == len(initial.points)
+
+
+def test_looser_ftol_stops_earlier_at_the_same_noise_level():
+    """ftol is the stopping knob (ADR-0017): past the optimum, extra evaluations only drift
+    along a near-flat valley without lowering the RMSE."""
+    sigma = 1.0
+    scene, exact = _exact_result(num_cameras=6, num_points=200, seed=3)
+    start = _perturbed(exact, pixel_sigma=sigma, seed=3)
+
+    _, tight = bundle_adjust(start, scene.K, ftol=1e-10, max_nfev=None)
+    _, loose = bundle_adjust(start, scene.K, ftol=1e-3, max_nfev=None)
+
+    assert loose.num_iterations < tight.num_iterations
+    assert np.isclose(loose.final_rmse, tight.final_rmse, rtol=1e-2)
+
+
+def test_max_nfev_caps_the_robust_stage():
+    scene, exact = _exact_result(num_cameras=6, num_points=200, seed=4)
+    start = _perturbed(exact, pixel_sigma=1.0, seed=4)
+
+    _, report = bundle_adjust(start, scene.K, ftol=1e-12, max_nfev=3)
+
+    assert report.num_iterations <= 3
+
+
+def test_pipeline_config_defaults_match_bundle_adjust():
+    import inspect
+
+    from recon3d.reconstruct import ReconstructionConfig
+
+    params = inspect.signature(bundle_adjust).parameters
+    config = ReconstructionConfig()
+    assert config.ba_ftol == params["ftol"].default == 1e-5
+    assert config.ba_max_nfev == params["max_nfev"].default == 200
