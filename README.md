@@ -321,4 +321,4 @@ uv run ruff format .                     # formatear
 
 ## Licencia
 
-[MIT](LICENSE) © 2026 Nicolas Sanchez Alvarez. Puedes usar, modificar y redistribuir el código libremente, también con fines comerciales, siempre que conserves el aviso de copyright y la licencia.
+[MIT](LICENSE) © 2026 Nicolás Sánchez Álvarez. Puedes usar, modificar y redistribuir el código libremente, también con fines comerciales, siempre que conserves el aviso de copyright y la licencia.
