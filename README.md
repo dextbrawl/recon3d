@@ -257,3 +257,7 @@ uv run ruff format .                     # formatear
 - Las decisiones de diseño están en [`docs/adr/`](docs/adr/) y el vocabulario en [`GLOSSARY.md`](GLOSSARY.md).
 - Flujo de trabajo: grilling → spec → tickets (GitHub issues) → TDD → verificación → revisión.
 - Rama de integración actual: `mvp/classical-sfm`.
+
+## Licencia
+
+[MIT](LICENSE) © 2026 Nicolas Sanchez Alvarez. Puedes usar, modificar y redistribuir el código libremente, también con fines comerciales, siempre que conserves el aviso de copyright y la licencia.
