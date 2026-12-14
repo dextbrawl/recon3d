@@ -1,4 +1,4 @@
-# Runs the mandatory verification on every push to main and every PR.
+# Runs the test suite and linter on every push to main and every PR.
 name: CI
 
 on:
