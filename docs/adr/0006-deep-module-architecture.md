@@ -1,12 +1,12 @@
-# Arquitectura modular profunda y desacoplamiento de carriles
+# Deep module architecture and lane decoupling
 
-Decidimos estructurar el sistema en 5 módulos profundos (`ingest`, `sfm`, `filter`, `export`, `eval`), descartando la creación de abstracciones preliminares entre carriles (clásico vs aprendido).
+We decided to structure the system into 5 deep modules (`ingest`, `sfm`, `filter`, `export`, `eval`), ruling out the creation of preliminary abstractions between lanes (classical vs learned).
 
-Los métodos de reconstrucción feed-forward aprendidos (DUSt3R/MASt3R) no operan por etapas canónicas de visión computacional clásica (features, epipolar, PnP, triangulación); por tanto, introducir jerarquías abstractas de "reconstructor" o interfaces comunes a nivel de paso algorítmico constituiría una abstracción especulativa y superficial (*shallow module*).
+Learned feed-forward reconstruction methods (DUSt3R/MASt3R) do not operate through the canonical stages of classical computer vision (features, epipolar geometry, PnP, triangulation); therefore, introducing abstract "reconstructor" hierarchies or common interfaces at the algorithmic step level would constitute a speculative, shallow abstraction (*shallow module*).
 
-En su lugar, cada módulo expone una interfaz mínima y compacta:
-- `ingest`: Vídeo y calibración $\to$ Secuencia de `Keyframe` desdistorsionados con máscaras 2D.
-- `sfm`: Secuencia de `Keyframe` $\to$ `ReconstructionResult` inmutable (poses $T_{w \to c}$ y puntos 3D).
-- `filter`: Limpieza estadística 3D de valores atípicos (*Statistical Outlier Removal*).
-- `export`: Serialización a disco (PLY binario y `metadata.json`).
-- `eval`: Comparación métrica de poses y nubes frente a *Ground Truth* o COLMAP mediante alineación Sim(3) (Umeyama).
+Instead, each module exposes a minimal, compact interface:
+- `ingest`: Video and calibration $\to$ Sequence of undistorted `Keyframe`s with 2D masks.
+- `sfm`: Sequence of `Keyframe`s $\to$ immutable `ReconstructionResult` ($T_{w \to c}$ poses and 3D points).
+- `filter`: 3D statistical outlier cleanup (*Statistical Outlier Removal*).
+- `export`: Serialization to disk (binary PLY and `metadata.json`).
+- `eval`: Metric comparison of poses and point clouds against *Ground Truth* or COLMAP through Sim(3) alignment (Umeyama).

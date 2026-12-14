@@ -1,23 +1,23 @@
-# Pistas de visibilidad como tabla plana de observaciones y registro secuencial
+# Point tracks as a flat observation table and sequential registration
 
-- **Estado**: Aceptada; el punto 3 (emparejar solo con la última vista registrada) queda modificado por ADR-0015
-- **Fecha de resolución**: 2026-11-23
+- **Status**: Accepted; point 3 (matching only against the last registered view) is modified by ADR-0015
+- **Resolution date**: 2026-11-23
 
-Decidimos, para el bucle incremental (Ticket 7B, #9) y su consumo en BA (#10) y SOR (#11):
+We decided, for the incremental loop (Ticket 7B, #9) and its consumption in BA (#10) and SOR (#11):
 
-1. **Representación**: las pistas se guardan como una tabla plana `Observations` con tres arrays paralelos: `camera_idx (M,)`, `point_idx (M,)` y `uv (M, 2)`. Cada fila es un residuo de reproyección: "la cámara `camera_idx` ve el punto `point_idx` en el píxel `uv`". Durante la construcción, el bucle usa un diccionario interno por vista `keypoint -> point_id`, que no sale del módulo.
-2. **Contrato**: `ReconstructionResult` gana un campo opcional `observations: Observations | None = None`. Es retrocompatible. `camera_idx` indexa `poses` y `point_idx` indexa `points`. Cualquier operación que elimine puntos (SOR) debe reindexar las observaciones (`Observations.select_points`).
-3. **Emparejamiento**: cada vista nueva se empareja solo con la **última vista registrada**. Las pistas largas surgen por encadenamiento: si el keypoint `a` de la vista `k-1` ya pertenece al punto `p`, su pareja `b` en la vista `k` añade una observación a `p`.
-4. **Seam de entrada**: el bucle recibe una lista de `ViewFeatures(keypoints (N, 2), descriptors (N, D), colors (N, 3) | None)`. En vídeo real salen de `extract_features`. En los tests sintéticos cada punto 3D tiene un descriptor aleatorio (más ruido por vista), así que el `match_features` real queda probado.
+1. **Representation**: tracks are stored as a flat `Observations` table with three parallel arrays: `camera_idx (M,)`, `point_idx (M,)` and `uv (M, 2)`. Each row is a reprojection residual: "camera `camera_idx` sees point `point_idx` at pixel `uv`". During construction, the loop uses an internal per-view dictionary `keypoint -> point_id`, which does not leave the module.
+2. **Contract**: `ReconstructionResult` gains an optional field `observations: Observations | None = None`. It is backward compatible. `camera_idx` indexes `poses` and `point_idx` indexes `points`. Any operation that removes points (SOR) must reindex the observations (`Observations.select_points`).
+3. **Matching**: each new view is matched only against the **last registered view**. Long tracks arise by chaining: if keypoint `a` of view `k-1` already belongs to point `p`, its match `b` in view `k` adds an observation to `p`.
+4. **Input seam**: the loop receives a list of `ViewFeatures(keypoints (N, 2), descriptors (N, D), colors (N, 3) | None)`. On real video they come from `extract_features`. In the synthetic tests each 3D point has a random descriptor (plus per-view noise), so the real `match_features` is tested.
 
-## Motivo
+## Rationale
 
-- La tabla plana es exactamente la forma que necesita el BA: cada fila genera 2 residuos que dependen de una cámara y un punto, y de ahí sale `jac_sparsity` directamente.
-- Llevar las observaciones dentro del resultado evita un tipo intermedio y permite que SOR y la exportación trabajen sobre el mismo objeto.
-- El emparejamiento secuencial es el caso más simple que funciona con un vídeo orbital de fotogramas clave.
+- The flat table is exactly the shape BA needs: each row generates 2 residuals that depend on one camera and one point, and `jac_sparsity` follows directly from it.
+- Carrying the observations inside the result avoids an intermediate type and lets SOR and export work on the same object.
+- Sequential matching is the simplest case that works with an orbital video of keyframes.
 
-## Consecuencias
+## Consequences
 
-- La inicialización bi-vista solo aporta las poses 0 y 1 (con escala $\|t_{0 \to 1}\| = 1$). Los puntos iniciales se re-triangulan con la misma función que los nuevos, para tener una única ruta que crea pistas.
-- No hay cierre de bucle ni fusión de pistas entre vistas no consecutivas. Si hiciera falta, la opción natural es emparejar contra las últimas *k* vistas.
-- Una vista que no se puede registrar (pocas correspondencias 2D-3D o PnP fallido) se salta con un aviso, y la siguiente se empareja contra la última registrada. El bucle devuelve los índices de las vistas registradas.
+- Two-view initialization only provides poses 0 and 1 (with scale $\|t_{0 \to 1}\| = 1$). The initial points are re-triangulated with the same function as the new ones, so there is a single path that creates tracks.
+- There is no loop closure or track merging between non-consecutive views. If needed, the natural option is to match against the last *k* views.
+- A view that cannot be registered (few 2D-3D correspondences or failed PnP) is skipped with a warning, and the next one is matched against the last registered one. The loop returns the indices of the registered views.

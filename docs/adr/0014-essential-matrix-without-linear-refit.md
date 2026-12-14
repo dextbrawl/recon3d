@@ -1,24 +1,24 @@
-# Matriz esencial de MAGSAC++ sin reajuste lineal de 8 puntos
+# MAGSAC++ essential matrix without the linear 8-point refit
 
-- **Estado**: Aceptada (sustituye a ADR-0011)
-- **Fecha de resolución**: 2026-11-30
+- **Status**: Accepted (supersedes ADR-0011)
+- **Resolution date**: 2026-11-30
 
-Decidimos eliminar el reajuste lineal de 8 puntos que ADR-0011 aplicaba tras MAGSAC++. `estimate_two_view_geometry` usa directamente la $E$ del estimador robusto (5 puntos con optimización local) y la precisión fina queda en manos del Bundle Adjustment.
+We decided to remove the linear 8-point refit that ADR-0011 applied after MAGSAC++. `estimate_two_view_geometry` uses the $E$ of the robust estimator directly (5-point with local optimization) and fine precision is left to Bundle Adjustment.
 
-## Motivo
+## Rationale
 
-- **El algoritmo de 8 puntos degenera ante escenas planas.** Con todos los puntos 3D en un plano, el sistema lineal $A\,\mathrm{vec}(E) = 0$ pierde rango y su núcleo deja de tener una única solución, así que el vector singular elegido es arbitrario. El de 5 puntos no tiene esta degeneración. Un libro visto casi de frente es prácticamente un plano.
-- **Medido con vídeo real** (webcam del MacBook, libro sobre plato giratorio, 30-11-2026):
+- **The 8-point algorithm degenerates on planar scenes.** With all 3D points on a plane, the linear system $A\,\mathrm{vec}(E) = 0$ loses rank and its null space no longer has a unique solution, so the chosen singular vector is arbitrary. The 5-point algorithm has no such degeneracy. A book seen almost head-on is practically a plane.
+- **Measured with real video** (MacBook webcam, book on a turntable, 2026-11-30):
 
-| Vídeo | Con reajuste | Sin reajuste |
+| Video | With refit | Without refit |
 |---|---|---|
-| `objetc_orbit3.mov` | 2/76 vistas, 17 puntos | 32/76 vistas, 4518 puntos, RMSE BA 0,27 px |
-| `object_orbit2.mov` | — | 49/90 vistas, 10 821 puntos, RMSE BA 0,25 px |
+| `objetc_orbit3.mov` | 2/76 views, 17 points | 32/76 views, 4518 points, BA RMSE 0.27 px |
+| `object_orbit2.mov` | — | 49/90 views, 10,821 points, BA RMSE 0.25 px |
 
-- La ventaja que justificaba el reajuste en ADR-0011 era la precisión de máquina (~1e-15) con ruido cero en escenas sintéticas, que no son planas. Con ruido realista su p50 era incluso peor que el de MAGSAC solo (0,24° frente a 0,21°).
+- The advantage that justified the refit in ADR-0011 was machine precision (~1e-15) with zero noise on synthetic scenes, which are not planar. With realistic noise its p50 was even worse than that of MAGSAC alone (0.24° versus 0.21°).
 
-## Consecuencias
+## Consequences
 
-- Con ruido cero, la pose bi-vista solo se recupera hasta la precisión interna de USAC (~1e-6, precisión simple). Las tolerancias de los tests sintéticos sin ruido pasan a `1e-5` para la pose y `1e-4` para los puntos. ADR-0008 sigue vigente: se comprueban invariantes, pero con esa tolerancia en esta etapa.
-- Un test sintético con una escena casi plana documenta la degeneración: el reajuste lineal falla y la ruta actual no.
-- El parámetro `method` (MAGSAC++ frente a RANSAC) se mantiene.
+- With zero noise, the two-view pose is only recovered up to the internal precision of USAC (~1e-6, single precision). The tolerances of the noiseless synthetic tests become `1e-5` for the pose and `1e-4` for the points. ADR-0008 remains in force: invariants are checked, but with that tolerance at this stage.
+- A synthetic test with a nearly planar scene documents the degeneracy: the linear refit fails and the current path does not.
+- The `method` parameter (MAGSAC++ versus RANSAC) is kept.

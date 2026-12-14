@@ -1,46 +1,46 @@
-# Contrato de interoperabilidad y entrega de nube de puntos cruda
+# Interoperability contract and delivery of the raw point cloud
 
-- **Estado**: Aceptada
-- **Fecha de resolución**: 2026-11-18
-- **Criterio rector**: Máxima interoperabilidad y estricta separación de responsabilidades.
+- **Status**: Accepted
+- **Resolution date**: 2026-11-18
+- **Guiding criterion**: Maximum interoperability and strict separation of responsibilities.
 
-## Decisión y alcance de la entrega
+## Decision and delivery scope
 
-Decidimos que `recon3d` entregará exclusivamente la **reconstrucción 3D cruda** del objeto (sin fondo y con filtrado espacial de valores atípicos), sin densificar y sin reducir el número de puntos.
+We decided that `recon3d` will deliver exclusively the **raw 3D reconstruction** of the object (background removed and spatially filtered for outliers), without densifying and without reducing the number of points.
 
-La reducción a 21 puntos clave, la asignación de escala métrica real, la densificación posterior y la conversión al sistema de coordenadas de navegación (ROS / drones) son responsabilidades exclusivas del sistema consumidor externo (David). Por tanto, `recon3d` no implementará lógica específica de ROS, drones ni muestreos semánticos arbitrarios.
+The reduction to 21 keypoints, the assignment of real metric scale, later densification, and the conversion to the navigation coordinate system (ROS / drones) are the exclusive responsibilities of the external consumer system (David). Therefore, `recon3d` will not implement ROS- or drone-specific logic, nor arbitrary semantic sampling.
 
-## Especificación técnica del contrato
+## Technical specification of the contract
 
-1. **Formatos de entrega**:
-   - **Formato primario en disco**: Archivo **PLY binario** (`.ply` *little-endian*). Es el estándar universal más interoperable para nubes de puntos 3D (leído de forma nativa por Open3D, CloudCompare, MeshLab, Blender y herramientas de robótica como PCL). Contiene vértices con coordenadas `x, y, z` (`float32`), color opcional `red, green, blue` (`uint8` en rango 0-255) y campo escalar opcional de calidad `reprojection_error` (`float32`).
-   - **Formato secundario en disco**: Archivo NumPy comprimido (`.npz`) con arrays planos `points: (N, 3)` (`float32`), `colors: (N, 3)` (`uint8`, opcional) y `errors: (N,)` (`float32`, opcional).
-   - **Acceso en memoria (API Python)**: Función `export_to_arrays(result) -> tuple[np.ndarray, np.ndarray | None]` en el módulo `recon3d.export` que retorna directamente los arrays NumPy `(points, colors)` para integraciones en memoria sin I/O a disco.
+1. **Delivery formats**:
+   - **Primary on-disk format**: **Binary PLY** file (`.ply` *little-endian*). It is the most interoperable universal standard for 3D point clouds (read natively by Open3D, CloudCompare, MeshLab, Blender and robotics tools such as PCL). It contains vertices with `x, y, z` coordinates (`float32`), optional `red, green, blue` color (`uint8` in range 0-255) and an optional scalar quality field `reprojection_error` (`float32`).
+   - **Secondary on-disk format**: Compressed NumPy file (`.npz`) with flat arrays `points: (N, 3)` (`float32`), `colors: (N, 3)` (`uint8`, optional) and `errors: (N,)` (`float32`, optional).
+   - **In-memory access (Python API)**: Function `export_to_arrays(result) -> tuple[np.ndarray, np.ndarray | None]` in the `recon3d.export` module, which directly returns the NumPy arrays `(points, colors)` for in-memory integrations without disk I/O.
 
-2. **Sistema de coordenadas y convención de pose (inmutable)**:
-   - **Marco de referencia del mundo**: Centrado de forma canónica en la pose del primer fotograma clave ($T_0 = [I \mid 0]$) siguiendo la convención estándar de visión por computador (OpenCV):
-     - $+X$: hacia la derecha.
-     - $+Y$: hacia abajo.
-     - $+Z$: hacia adelante (profundidad en la dirección del eje óptico).
-   - **Poses de cámara**: Convención Mundo a Cámara $T_{w \to c} = [R \mid t]$, con centros de cámara en el mundo $C = -R^T t$.
-   - **Matriz de transformación a convención de cuerpo robótico (REP 103 / body frame)**:
-     Para los sistemas que requieran coordenadas en convención de cuerpo (+X adelante, +Y izquierda, +Z arriba relativo a la orientación inicial de la cámara 0), se documenta la matriz de rotación ortogonal fija de conversión:
+2. **Coordinate system and pose convention (immutable)**:
+   - **World reference frame**: Canonically centered on the pose of the first keyframe ($T_0 = [I \mid 0]$) following the standard computer vision convention (OpenCV):
+     - $+X$: to the right.
+     - $+Y$: down.
+     - $+Z$: forward (depth along the optical axis).
+   - **Camera poses**: World-to-Camera convention $T_{w \to c} = [R \mid t]$, with camera centers in the world $C = -R^T t$.
+   - **Transformation matrix to robotic body convention (REP 103 / body frame)**:
+     For systems that require coordinates in body convention (+X forward, +Y left, +Z up relative to the initial orientation of camera 0), the fixed orthogonal conversion rotation matrix is documented:
      $$X_{\text{body}} = R_{\text{vision} \to \text{body}} X_{\text{vision}}, \quad R_{\text{vision} \to \text{body}} = \begin{bmatrix} 0 & 0 & 1 \\ -1 & 0 & 0 \\ 0 & -1 & 0 \end{bmatrix}$$
-     *Nota técnica*: Esta transformación define un marco de cuerpo (REP 103 `base_link`), no un marco geográfico de navegación ENU (*East-North-Up*). El eje +Z resultante («arriba») es estrictamente el eje -Y de la cámara 0; no coincide con la vertical de la gravedad física a menos que la cámara 0 estuviese perfectamente nivelada en la captura. `recon3d` no asume gravedad ni realiza nivelación inercial.
+     *Technical note*: This transformation defines a body frame (REP 103 `base_link`), not a geographic ENU (*East-North-Up*) navigation frame. The resulting +Z axis ("up") is strictly the -Y axis of camera 0; it does not coincide with the physical gravity vertical unless camera 0 was perfectly level during capture. `recon3d` does not assume gravity nor perform inertial leveling.
 
-3. **Tratamiento y documentación de la escala**:
-   - La nube se entrega en **escala relativa arbitraria** ($\|t_{0 \to 1}\| = 1.0$).
-   - Se documenta explícitamente en el archivo de metadatos (`"scale": "arbitrary"`) y como comentario de cabecera en el fichero PLY (`comment scale: arbitrary (unit baseline)`), permitiendo al consumidor aplicar su propio factor métrico escalar si dispone de medidas físicas.
+3. **Handling and documentation of scale**:
+   - The cloud is delivered in **arbitrary relative scale** ($\|t_{0 \to 1}\| = 1.0$).
+   - This is explicitly documented in the metadata file (`"scale": "arbitrary"`) and as a header comment in the PLY file (`comment scale: arbitrary (unit baseline)`), allowing the consumer to apply their own scalar metric factor if physical measurements are available.
 
-4. **Metadatos complementarios (`metadata.json`)**:
-   - Junto a la nube se genera un archivo opcional `metadata.json` con información de calidad:
-     - `point_count`: número de puntos 3D reconstruidos.
+4. **Complementary metadata (`metadata.json`)**:
+   - Alongside the cloud, an optional `metadata.json` file with quality information is generated:
+     - `point_count`: number of reconstructed 3D points.
      - `scale`: `"arbitrary"`.
      - `coordinate_convention`: `"opencv_vision"` (`+X right, +Y down, +Z forward`).
-     - `reprojection_error_rmse` y `reprojection_error_median`: residuos en píxeles.
-     - `bounding_box`: límites espaciales `{"min": [x, y, z], "max": [x, y, z]}`.
-     - `camera_count`: número de cámaras registradas con éxito.
-     - `cameras`: lista de poses $\{[R_i \mid t_i]\}$ y centros ópticos $\{C_i\}$.
+     - `reprojection_error_rmse` and `reprojection_error_median`: residuals in pixels.
+     - `bounding_box`: spatial bounds `{"min": [x, y, z], "max": [x, y, z]}`.
+     - `camera_count`: number of successfully registered cameras.
+     - `cameras`: list of poses $\{[R_i \mid t_i]\}$ and optical centers $\{C_i\}$.
 
-5. **Reversibilidad y aislamiento**:
-   - Toda la serialización se encapsula en el módulo adaptador `recon3d.export`. La estructura del dominio `ReconstructionResult` permanece completamente ajena a los detalles de almacenamiento. Modificar formatos o añadir serializadores futuros se confina exclusivamente a este módulo.
+5. **Reversibility and isolation**:
+   - All serialization is encapsulated in the `recon3d.export` adapter module. The `ReconstructionResult` domain structure remains completely unaware of storage details. Changing formats or adding future serializers is confined exclusively to this module.

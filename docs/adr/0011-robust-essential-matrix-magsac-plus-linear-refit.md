@@ -1,28 +1,28 @@
-# Estimación robusta de E: MAGSAC++ para inliers + reajuste lineal de 8 puntos en float64
+# Robust estimation of E: MAGSAC++ for inliers + linear 8-point refit in float64
 
-- **Estado**: Sustituida por ADR-0014 (2026-11-30): el reajuste de 8 puntos degenera ante escenas casi planas
-- **Fecha de resolución**: 2026-11-21
+- **Status**: Superseded by ADR-0014 (2026-11-30): the 8-point refit degenerates on nearly planar scenes
+- **Resolution date**: 2026-11-21
 
-Decidimos estimar la matriz esencial en dos etapas dentro de `estimate_two_view_geometry`:
+We decided to estimate the essential matrix in two stages inside `estimate_two_view_geometry`:
 
-1. **Clasificación robusta de inliers** con `cv2.findEssentialMat(method=cv2.USAC_MAGSAC)` (MAGSAC++, algoritmo de 5 puntos con optimización local). El método queda expuesto como parámetro `method` por si se quiere comparar con `cv2.RANSAC`.
-2. **Reajuste por mínimos cuadrados** de $E$ sobre todos los inliers con el algoritmo lineal de 8 puntos en coordenadas normalizadas $\hat{x} = K^{-1}[u, v, 1]^T$, implementado en NumPy `float64`, y proyección a la variedad esencial (valores singulares $(1, 1, 0)$).
+1. **Robust inlier classification** with `cv2.findEssentialMat(method=cv2.USAC_MAGSAC)` (MAGSAC++, 5-point algorithm with local optimization). The method is exposed as a `method` parameter in case we want to compare it with `cv2.RANSAC`.
+2. **Least-squares refit** of $E$ over all inliers with the linear 8-point algorithm in normalized coordinates $\hat{x} = K^{-1}[u, v, 1]^T$, implemented in NumPy `float64`, and projection onto the essential manifold (singular values $(1, 1, 0)$).
 
-## Motivo
+## Rationale
 
-Medido sobre 20 escenas sintéticas (cubo, 300 puntos, ruido de 0,5 px y 20 % de outliers), con el error de rotación en percentiles p50 / p90 / máx:
+Measured on 20 synthetic scenes (cube, 300 points, 0.5 px noise and 20 % outliers), with the rotation error at percentiles p50 / p90 / max:
 
-| Estimador | p50 | p90 | máx | Ruido cero ($\max\lvert R - R_{GT}\rvert$) |
+| Estimator | p50 | p90 | max | Zero noise ($\max\lvert R - R_{GT}\rvert$) |
 |---|---|---|---|---|
-| `cv2.RANSAC` (muestra mínima) | 1,27° | 2,73° | 3,63° | ~1e-15 |
-| `cv2.USAC_MAGSAC` solo | 0,21° | 0,40° | 0,56° | ~1e-6 |
-| MAGSAC++ + 8 puntos `float64` | 0,24° | 0,44° | 0,87° | ~1e-15 |
+| `cv2.RANSAC` (minimal sample) | 1.27° | 2.73° | 3.63° | ~1e-15 |
+| `cv2.USAC_MAGSAC` alone | 0.21° | 0.40° | 0.56° | ~1e-6 |
+| MAGSAC++ + 8-point `float64` | 0.24° | 0.44° | 0.87° | ~1e-15 |
 
-- El RANSAC clásico devuelve el modelo de la mejor muestra mínima, sin reajustarlo sobre el consenso, y por eso es poco preciso con ruido.
-- Las rutas USAC de OpenCV 5 refinan en precisión simple, lo que impide recuperar la pose a precisión de máquina con ruido cero (criterio de ADR-0008 y del Ticket 3).
-- La combinación cumple ambos requisitos. Además separa de forma pedagógica *qué puntos son fiables* (etapa robusta) de *cuál es el mejor modelo para ellos* (mínimos cuadrados).
+- Classic RANSAC returns the model of the best minimal sample, without refitting it on the consensus set, and is therefore imprecise under noise.
+- The USAC paths in OpenCV 5 refine in single precision, which prevents recovering the pose to machine precision with zero noise (criterion of ADR-0008 and Ticket 3).
+- The combination meets both requirements. It also separates, in a pedagogical way, *which points are reliable* (robust stage) from *which is the best model for them* (least squares).
 
-## Consecuencias
+## Consequences
 
-- Si hay menos de 8 inliers, se conserva la $E$ del estimador robusto.
-- El refinamiento óptimo (no lineal, sobre el error de reproyección) queda para el Bundle Adjustment (Ticket 8).
+- If there are fewer than 8 inliers, the $E$ from the robust estimator is kept.
+- Optimal refinement (nonlinear, on the reprojection error) is left to Bundle Adjustment (Ticket 8).
