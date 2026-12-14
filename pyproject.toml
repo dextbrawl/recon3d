@@ -1,7 +1,7 @@
 [project]
 name = "recon3d"
 version = "0.1.0"
-description = "Reconstrucción 3D monocular clásica (SfM con OpenCV) de un objeto a partir de vídeo, con exportación de la nube de puntos a PLY/NPZ"
+description = "Classical monocular 3D reconstruction of an object from video (Structure from Motion with OpenCV), exporting the point cloud to PLY/NPZ"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -15,6 +15,10 @@ dependencies = [
     "opencv-python>=5.1.0.95",
     "scipy>=1.18.1",
 ]
+
+[project.urls]
+Repository = "https://github.com/dextbrawl/recon3d"
+Issues = "https://github.com/dextbrawl/recon3d/issues"
 
 [build-system]
 requires = ["uv_build>=0.13.9,<0.14.0"]
