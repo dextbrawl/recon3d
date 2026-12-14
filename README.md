@@ -18,8 +18,17 @@ It uses classical computer vision: Structure from Motion with OpenCV, SciPy and 
 
 Learning project created by Nicolás Sánchez Álvarez, inspired by and created for the work of David Sánchez.
 
+<p align="center">
+  <img src="docs/media/hero.gif" alt="Point clouds of a cereal box, a pair of shoes and a book reconstructed from phone videos" width="900">
+  <br>
+  <em>Clouds reconstructed by recon3d from three <a href="https://github.com/google-research-datasets/Objectron">Objectron</a> phone videos (cereal box, shoes, book), background removed. The view swings over the side the phone filmed.</em>
+</p>
+
+**In numbers**: on 11 Objectron sequences, 9 are reconstructed with every view registered and camera positions within **0.2–0.8 cm** of ARKit's (ATE after Sim(3) alignment); in 8 of them the mean rotation error is between **0.5° and 1.2°**. Details and failures in [Results on Objectron](#results-on-objectron-with-ground-truth).
+
 - [How it works](#how-it-works)
-- [Results on real video](#results-on-real-video)
+- [Results on Objectron (with ground truth)](#results-on-objectron-with-ground-truth)
+- [Results on self-recorded video](#results-on-self-recorded-video)
 - [Installation](#installation)
 - [Try what already works (synthetic demo)](#try-what-already-works-synthetic-demo)
 - [Tutorial: calibrate the camera](#tutorial-calibrate-the-camera)
@@ -56,7 +65,56 @@ Conventions: world→camera pose $X_c = R X_w + t$, relative scale set by the fi
 
 ---
 
-## Results on real video
+## Results on Objectron (with ground truth)
+
+[Objectron](https://github.com/google-research-datasets/Objectron) (Google) is a dataset of short phone videos walking around everyday objects. Each frame comes with the camera pose and intrinsics measured by ARKit, and each object with an annotated 3D box. That gives **ground truth** to evaluate against ([ADR-0018](docs/adr/0018-objectron-showcase-evaluation.md)):
+
+1. `scripts/fetch_objectron.py` downloads a sequence, turns the video upright, downscales it to 720×960 and writes a calibration with the median ARKit $K$ and $D = 0$.
+2. `scripts/reconstruct_objectron.py` runs the same pipeline as for any video, **without a mask** (the background is real and cluttered). Then it aligns the estimated cameras to ARKit's with a similarity transform (Umeyama, Sim(3)), measures the errors, and keeps only the points inside the object's 3D box.
+3. `scripts/render_turntable.py` renders the GIFs and figures.
+
+Every sequence tried is in the table, including failures: the first test-split sequences of the Objectron index (4 cereal boxes, 4 books, 2 shoes) plus shoe/batch-1/1. All ran with the same settings.
+
+| Sequence | Registered views | Object points | Reprojection RMSE | ATE | Rotation error mean / max |
+|---|---|---|---|---|---|
+| cereal_box/batch-24/3 | 39/39 | 20,275 | 0.24 px | 0.20 cm | 0.56° / 0.85° |
+| cereal_box/batch-21/27 | 42/42 | 8,463 | 0.30 px | 0.37 cm | 0.72° / 0.98° |
+| cereal_box/batch-26/12 | 31/31 | 9,996 | 0.23 px | 0.43 cm | 0.80° / 1.31° |
+| cereal_box/batch-26/22 | 30/30 | 7,780 | 0.25 px | 0.81 cm | 1.00° / 2.25° |
+| shoe/batch-14/30 | 27/27 | 25,253 | 0.22 px | 0.30 cm | 0.50° / 0.64° |
+| book/batch-6/16 | 34/34 | 4,410 | 0.33 px | 0.29 cm | 1.03° / 1.28° |
+| book/batch-20/35 | 31/31 | 2,796 | 0.29 px | 0.23 cm | 1.21° / 1.67° |
+| book/batch-31/44 | 58/58 | 4,899 | 0.28 px | 0.60 cm | 0.59° / 1.17° |
+| book/batch-12/11 | 36/36 | 5,138 | 0.28 px | 0.64 cm | 4.40° / 5.58° |
+| shoe/batch-1/1 | 148/148 | 675 | 0.45 px | 11.27 cm | 14.88° / 38.75° |
+| shoe/batch-2/13 | 2/129 | – | – | – | – (fails) |
+
+<p align="center">
+  <img src="docs/media/trajectory.png" alt="Top-down view of the reconstructed cereal box and the camera path" width="420">
+  <br>
+  <em>cereal_box/batch-24/3 seen from above: estimated cameras (orange) on top of the ARKit trajectory (grey).</em>
+</p>
+
+How to read it:
+
+- **ATE** (absolute trajectory error) is the RMS distance between our camera centres and ARKit's after the best similarity alignment. Our reconstruction has no metric scale (ADR-0005), so the alignment also gives it one, and the error can be expressed in centimetres. **Rotation error** is the angle between each estimated camera orientation and ARKit's.
+- ARKit is itself an estimate (visual-inertial odometry), not a perfect reference, so millimetre-level differences are partly its own error.
+- In both failures the start of the video is blurry and has little texture (shoes on a plain white stool; SIFT finds 200–800 keypoints per frame), and the initial pair falls back to a weak one of about 25 points. From there, shoe/batch-1/1 registers every view but drifts, and shoe/batch-2/13 stops after 2 views. They are also the two longest orbits (210–240°). book/batch-12/11 has a steady ~4° rotation offset that was not investigated.
+- The successful videos cover an arc of 85–145° around the object, not a full turn, so the back of each object is missing.
+
+Reproduce (each sequence is about 30 MB to download and takes under 30 s to reconstruct):
+
+```bash
+uv run python scripts/fetch_objectron.py cereal_box/batch-24/3 shoe/batch-14/30 book/batch-6/16
+uv run python scripts/reconstruct_objectron.py data/objectron/* --stride 2
+uv run python scripts/render_turntable.py output/objectron/cereal_box-batch-24-3
+```
+
+Objectron is released by Google under the [Computational Use of Data Agreement (C-UDA)](https://github.com/google-research-datasets/Objectron/blob/master/LICENSE). This repository does not redistribute any of its data, only reconstructions computed from it.
+
+---
+
+## Results on self-recorded video
 
 A book on a turntable in front of a green background, recorded with a MacBook webcam (1280×720). Measured with `scripts/benchmark_videos.py`:
 
@@ -65,7 +123,7 @@ A book on a turntable in front of a green background, recorded with a MacBook we
 | libro2 | 93 | 59 (63 %) | 12,382 | 0.34 px | 236° | 40 s |
 | libro3 | 77 | 34 (44 %) | 4,858 | 0.31 px | 145° | 13 s |
 
-What does get registered is fitted very well (error below half a pixel), but the full revolution is not yet reconstructed: see [known limitations](#known-limitations).
+What does get registered is fitted very well (error below half a pixel), but the full revolution is not yet reconstructed: see [known limitations](#known-limitations). A white-edged book on a webcam is a hard case (low resolution, little texture on the sides), which is why the showcase above uses Objectron.
 
 With synthetic scenes, where the ground truth is known, the tests check geometric invariants (epipolar constraint, chirality, orthonormality of $R$, reprojection error) and, after aligning with Sim(3), the absolute trajectory error (ATE) and the rotation error ([ADR-0008](docs/adr/0008-testing-strategy-synthetic-invariants.md)).
 
@@ -281,6 +339,8 @@ It writes `reconstruction.ply`, `reconstruction.npz` and `metadata.json` to `out
 
 - **The chain breaks**: if several consecutive views see little texture (for example, the white edge of a book), PnP cannot find enough 2D-3D correspondences and the rest of the video is not registered. A slower recording and an object with texture everywhere help a lot.
 - **Drift over 360°**: without loop closure, the error accumulates over the revolution and the end does not line up exactly with the start (it shows up as duplicated surfaces seen from above). See [#27](https://github.com/dextbrawl/recon3d/issues/27).
+- **Low-texture scenes**: SfM needs distinctive points. Plain surfaces (a white stool, a white book edge) leave too few SIFT features, and registration fails or drifts (see the two failed Objectron sequences).
+- **One fixed $K$**: phone autofocus changes the focal length slightly from frame to frame; the pipeline uses the median (ADR-0018).
 - **Relative scale**: the cloud is not in metres. It can be scaled with a global factor if something on the object is measured.
 - **Classical segmentation**: separating by colour requires a plain, contrasting background. Learned segmentation (SAM) and feed-forward models (DUSt3R, MASt3R, VGGT) are the project's second track ([#20](https://github.com/dextbrawl/recon3d/issues/20)).
 
@@ -301,9 +361,10 @@ It writes `reconstruction.ply`, `reconstruction.npz` and `metadata.json` to `out
 | `recon3d.filter` | Statistical removal of isolated 3D points |
 | `recon3d.export` | Binary PLY, `.npz`, `metadata.json` and access to the in-memory arrays |
 | `recon3d.eval` | Sim(3) alignment (Umeyama), ATE, rotation error and Chamfer distance |
+| `recon3d.objectron` | Reads Objectron annotations (protobuf, decoded with the standard library) and converts ARKit cameras and boxes to the pipeline conventions |
 | `recon3d.benchmark` | Summarizes each run as one row of the metrics table |
 | `recon3d.ingest.synthetic_clip` | Synthetic images rendered by ray tracing, with ground truth |
-| `scripts/` | `calibrate_camera.py`, `demo_synthetic.py`, `ingest_video.py`, `reconstruct_video.py` and `benchmark_videos.py` |
+| `scripts/` | `calibrate_camera.py`, `demo_synthetic.py`, `ingest_video.py`, `reconstruct_video.py`, `benchmark_videos.py`, and for Objectron `fetch_objectron.py`, `reconstruct_objectron.py` and `render_turntable.py` |
 
 ---
 
