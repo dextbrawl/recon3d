@@ -1,8 +1,8 @@
-# Acotación del MVP a SfM clásico monocular offline con nube dispersa
+# MVP scoped to offline monocular classical SfM with a sparse point cloud
 
-Decidimos acotar el MVP estrictamente al Carril 1 (Structure from Motion clásico incremental con OpenCV y SciPy) a partir de vídeo monocular pregrabado en batch, produciendo una reconstrucción 3D cruda (nube de puntos dispersa filtrada de fondo y valores atípicos, sin densificar ni reducir).
+We decided to restrict the MVP strictly to Lane 1 (incremental classical Structure from Motion with OpenCV and SciPy) from prerecorded monocular video processed in batch, producing a raw 3D reconstruction (a sparse point cloud filtered of background and outliers, neither densified nor decimated).
 
-Quedan explícitamente fuera del MVP la captura en tiempo real con cámara en vivo, la densificación de nubes de puntos mediante Multi-View Stereo (MVS) y cualquier modelo de aprendizaje automático o redes neuronales (DUSt3R, MASt3R, SAM). Esta decisión prioriza el dominio de los fundamentos geométricos epipolares (calibración, homografías, matriz esencial, PnP y Bundle Adjustment), la ausencia de dependencias pesadas de GPU y la validación temprana del pipeline extremo a extremo.
+Explicitly out of the MVP are real-time capture with a live camera, point cloud densification through Multi-View Stereo (MVS), and any machine learning or neural network model (DUSt3R, MASt3R, SAM). This decision prioritizes mastery of the epipolar geometry fundamentals (calibration, homographies, essential matrix, PnP and Bundle Adjustment), the absence of heavy GPU dependencies, and early end-to-end validation of the pipeline.
 
-### Consecuencia sobre la densidad y el carril aprendido futuro
-Al fijar que `recon3d` entrega la reconstrucción cruda (sin forzar densificación MVS en el carril clásico ni diezmado artificial en el carril aprendido), ambos carriles entregan su densidad natural directamente. Esto aligera enormemente la complejidad arquitectónica del proyecto: la aproximación y reducción de puntos queda confinada exclusivamente en el consumidor externo.
+### Consequence for density and the future learned lane
+By fixing that `recon3d` delivers the raw reconstruction (without forcing MVS densification in the classical lane or artificial decimation in the learned lane), both lanes deliver their natural density directly. This greatly reduces the architectural complexity of the project: point approximation and reduction are confined exclusively to the external consumer.

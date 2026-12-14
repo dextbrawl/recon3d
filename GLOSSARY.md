@@ -1,118 +1,133 @@
 # recon3d
 
-Estudio de visión por computador para reconstrucción 3D monocular de objetos a partir de vídeo, descartando el fondo y exportando nubes de puntos.
+Computer vision study on monocular 3D reconstruction of objects from video, discarding the background and exporting point clouds.
 
-## Lenguaje
+## Language
 
-**Reconstrucción monocular**:
-Estimación de la estructura geométrica 3D y la trayectoria de cámara a partir de una única secuencia visual sin sensores de profundidad activos ni cámara estéreo calibrada.
-_Avoid_: Reconstrucción estéreo, captura RGB-D.
+**Monocular reconstruction**:
+Estimation of the 3D geometric structure and the camera trajectory from a single visual sequence, without active depth sensors or a calibrated stereo camera.
+_Avoid_: Stereo reconstruction, RGB-D capture.
 
-**Nube de puntos dispersa**:
-Conjunto de coordenadas 3D trianguladas a partir de correspondencias geométricas de características 2D emparejadas entre fotogramas clave.
-_Avoid_: Nube densa, malla poligonal, superficie volumétrica.
+**Sparse point cloud**:
+Set of 3D coordinates triangulated from geometric correspondences of 2D features matched across keyframes.
+_Avoid_: Dense cloud, polygonal mesh, volumetric surface.
 
-**Fotograma clave (Keyframe)**:
-Fotograma seleccionado de la secuencia de vídeo por aportar suficiente línea base (paralaje) y solapamiento visual respecto a los fotogramas previos.
-_Avoid_: Cuadro arbitrario, fotograma continuo.
+**Keyframe**:
+Frame selected from the video sequence for providing sufficient baseline (parallax) and visual overlap with respect to the previous frames.
+_Avoid_: Arbitrary frame, continuous frame.
 
-**Matriz de intrínsecos ($K$)**:
-Matriz $3 \times 3$ que describe los parámetros geométricos internos de la cámara (distancias focales $f_x, f_y$ y punto principal $c_x, c_y$) bajo el modelo estenopeico (*pinhole*).
-_Avoid_: Matriz de proyección completa, metadatos EXIF aproximados.
+**Intrinsic matrix ($K$)**:
+$3 \times 3$ matrix describing the internal geometric parameters of the camera (focal lengths $f_x, f_y$ and principal point $c_x, c_y$) under the *pinhole* model.
+_Avoid_: Full projection matrix, approximate EXIF metadata.
 
-**Matriz esencial ($E$)**:
-Matriz $3 \times 3$ de rango 2 que codifica la restricción epipolar métrica entre dos vistas calibradas ($E = [t]_\times R$), relacionando puntos en coordenadas normalizadas de cámara.
-_Avoid_: Matriz fundamental ($F$).
+**Essential matrix ($E$)**:
+Rank-2 $3 \times 3$ matrix that encodes the metric epipolar constraint between two calibrated views ($E = [t]_\times R$), relating points in normalized camera coordinates.
+_Avoid_: Fundamental matrix ($F$).
 
-**Desdistorsión**:
-Transformación geométrica aplicada a los fotogramas en la ingesta que corrige la distorsión radial y tangencial de la lente para ajustar la imagen al modelo estenopeico ideal.
-_Avoid_: Rectificación epipolar, corrección de perspectiva.
+**Undistortion**:
+Geometric transformation applied to the frames at ingestion that corrects the radial and tangential lens distortion to fit the image to the ideal pinhole model.
+_Avoid_: Epipolar rectification, perspective correction.
 
-**Máscara de primer plano**:
-Imagen binaria 2D donde los valores activos indican la región ocupada por el objeto de interés, restringiendo la detección y emparejamiento de características exclusivamente a su superficie.
-_Avoid_: Canal alfa crudo, mapa de saliencia.
+**Foreground mask**:
+2D binary image where the active values indicate the region occupied by the object of interest, restricting feature detection and matching exclusively to its surface.
+_Avoid_: Raw alpha channel, saliency map.
 
-**Filtrado de valores atípicos (Outlier removal)**:
-Eliminación espacial de puntos 3D aislados o ruidosos mediante análisis estadístico de distancias a vecinos o conectividad en nube de puntos.
-_Avoid_: Diezmado de puntos, muestreo aleatorio.
+**Outlier removal**:
+Spatial removal of isolated or noisy 3D points through statistical analysis of neighbor distances or connectivity in the point cloud.
+_Avoid_: Point decimation, random sampling.
 
-**Escala arbitraria**:
-Factor de escala dimensional no métrico inherente a la reconstrucción monocular pura, determinado por la convención de norma unitaria asignada a la primera línea base.
-_Avoid_: Escala desconocida, dimensión no calibrada.
+**Point track**:
+Set of 2D observations, across different views, of the same 3D point. It is stored as `(camera, point, pixel)` rows of the `Observations` table (ADR-0012).
+_Avoid_: Trajectory (reserved for the sequence of camera poses), optical flow tracking.
 
-**Marco de referencia del mundo**:
-Sistema de coordenadas 3D euclídeo global de la reconstrucción, fijado de forma canónica en la pose del primer fotograma clave.
-_Avoid_: Sistema absoluto, coordenadas globales GPS.
+**Initial pair**:
+Pair of keyframes with which incremental reconstruction starts: view 0 and the first later view with sufficient baseline and a scene not explainable by a homography.
+_Avoid_: First pair, pair (0, 1).
 
-**Transformación mundo a cámara ($T_{w \to c}$)**:
-Matriz euclídea compuesta por una rotación $R$ y un vector de traslación $t$ que mapea coordenadas 3D del sistema global al sistema de la cámara ($X_c = R X_w + t$).
-_Avoid_: Matriz cámara a mundo, pose extrínseca invertida.
+**Registration window**:
+Set of already-registered views closest in time to a new view, against which it is matched in order to register and triangulate new tracks.
+_Avoid_: Previous view, spatial neighborhood.
 
-**Centro óptico ($C$)**:
-Coordenada 3D del punto nodal de la cámara expresada en el marco de referencia del mundo, computada como $C = -R^T t$.
-_Avoid_: Traslación directa $t$, foco geométrico.
+**View registration**:
+Estimation of the pose of a new keyframe within the frame of the existing reconstruction, by PnP over 2D-3D correspondences inherited from the tracks.
+_Avoid_: 2D image registration (homographies), cloud alignment.
 
-**Punto 2D**:
-Coordenada continua sobre el plano de imagen expresada como par `[u, v]` (columna horizontal, fila vertical) en arrays de dimensiones `(N, 2)`.
-_Avoid_: Coordenada matricial `(fila, columna)`, array transpuesto `(2, N)`.
+**Arbitrary scale**:
+Non-metric dimensional scale factor inherent to pure monocular reconstruction, determined by the unit-norm convention assigned to the first baseline.
+_Avoid_: Unknown scale, uncalibrated dimension.
 
-**Punto 3D**:
-Coordenada euclídea en el espacio tridimensional expresada como terna `[x, y, z]` en arrays de dimensiones `(N, 3)`.
-_Avoid_: Vector columna `(3, 1)`, array transpuesto `(3, N)`.
+**World reference frame**:
+Global Euclidean 3D coordinate system of the reconstruction, canonically fixed at the pose of the first keyframe.
+_Avoid_: Absolute system, global GPS coordinates.
 
-**Resultado de reconstrucción (`ReconstructionResult`)**:
-Estructura inmutable del dominio que encapsula las poses de cámara estimadas, las coordenadas 3D y colores de la nube de puntos y sus métricas de reproyección asociadas.
-_Avoid_: Modelo de escena heterogéneo, grafo mutable de SfM.
+**World-to-camera transform ($T_{w \to c}$)**:
+Euclidean matrix composed of a rotation $R$ and a translation vector $t$ that maps 3D coordinates from the global system to the camera system ($X_c = R X_w + t$).
+_Avoid_: Camera-to-world matrix, inverted extrinsic pose.
 
-**Test de quiralidad (Cheirality check)**:
-Verificación geométrica que exige que los puntos 3D triangulados posean profundidad positiva ($Z > 0$) situándose estrictamente por delante de los planos focales de las cámaras que los observan.
-_Avoid_: Filtrado de visibilidad, recorte de frustum.
+**Optical center ($C$)**:
+3D coordinate of the camera's nodal point expressed in the world reference frame, computed as $C = -R^T t$.
+_Avoid_: Direct translation $t$, geometric focus.
 
-**Alineación de similitud Sim(3)**:
-Transformación rígida de 7 grados de libertad (rotación, traslación y factor de escala isotrópico mediante método de Umeyama) empleada para superponer dos reconstrucciones monoculares y evaluar sus errores métricos.
-_Avoid_: Transformación afín, alineación ICP sin reescalado.
+**2D point**:
+Continuous coordinate on the image plane expressed as a `[u, v]` pair (horizontal column, vertical row) in arrays of shape `(N, 2)`.
+_Avoid_: Matrix coordinate `(row, column)`, transposed array `(2, N)`.
 
-**Error de reproyección**:
-Distancia euclídea en píxeles entre la posición de una característica detectada en la imagen 2D y la proyección perspectiva del punto 3D triangulado.
-_Avoid_: Error geométrico tridimensional, residuo de emparejamiento epipolar.
+**3D point**:
+Euclidean coordinate in three-dimensional space expressed as an `[x, y, z]` triple in arrays of shape `(N, 3)`.
+_Avoid_: Column vector `(3, 1)`, transposed array `(3, N)`.
 
-**Error Absoluto de Trayectoria (ATE)**:
-Métrica cuadrática media de la desviación en posición entre los centros de cámara reconstruidos y las cámaras de referencia tras aplicar alineación de similitud Sim(3).
-_Avoid_: Error relativo de pose, deriva odimétrica instantánea.
+**Reconstruction result (`ReconstructionResult`)**:
+Immutable domain structure that encapsulates the estimated camera poses, the 3D coordinates and colors of the point cloud and their associated reprojection metrics.
+_Avoid_: Heterogeneous scene model, mutable SfM graph.
 
-**Distancia de Chamfer**:
-Discrepancia geométrica simétrica entre dos nubes de puntos calculada como la suma de las distancias medias a los vecinos más cercanos, desacoplada de la densidad total de puntos.
-_Avoid_: Distancia de Hausdorff, diferencia punto a plano.
+**Cheirality check**:
+Geometric verification requiring that the triangulated 3D points have positive depth ($Z > 0$), lying strictly in front of the focal planes of the cameras that observe them.
+_Avoid_: Visibility filtering, frustum culling.
 
-**Escena sintética**:
-Entorno geométrico virtual en memoria generado analíticamente con puntos 3D y cámaras con *ground truth* exacto para pruebas unitarias deterministas y libres de ruido.
-_Avoid_: Mock de imagen pregrabada, render fotorrealista lento.
+**Sim(3) similarity alignment**:
+7-degree-of-freedom rigid transformation (rotation, translation and isotropic scale factor via the Umeyama method) used to superimpose two monocular reconstructions and evaluate their metric errors.
+_Avoid_: Affine transformation, ICP alignment without rescaling.
 
-**Invariante geométrico**:
-Propiedad matemática formal que una estimación geométrica debe verificar de manera exacta (ej. ortonormalidad de matrices $SO(3)$, profundidad positiva por quiralidad o restricción epipolar) para considerarse válida.
-_Avoid_: Umbral mágico empírico, prueba de regresión visual difusa.
+**Reprojection error**:
+Euclidean distance in pixels between the position of a feature detected in the 2D image and the perspective projection of the triangulated 3D point.
+_Avoid_: Three-dimensional geometric error, epipolar matching residual.
 
-**Rebanada vertical (Tracer bullet)**:
-Implementación funcional mínima de extremo a extremo que conecta todas las capas de la arquitectura (ingesta, estimación y exportación a disco) para verificar interfaces y flujo de datos temprano.
-_Avoid_: Prototipo desechable, mock o stub parcial.
+**Absolute Trajectory Error (ATE)**:
+Root-mean-square metric of the position deviation between the reconstructed camera centers and the reference cameras after applying Sim(3) similarity alignment.
+_Avoid_: Relative pose error, instantaneous odometric drift.
 
-**Reconstrucción bi-vista**:
-Estimación de la pose relativa y triangulación 3D inicial calculada a partir de exactamente dos fotogramas clave mediante la descomposición de la matriz esencial.
-_Avoid_: SfM incremental multi-vista, estéreo rectificado.
+**Chamfer distance**:
+Symmetric geometric discrepancy between two point clouds computed as the sum of the mean nearest-neighbor distances, decoupled from the total number of points.
+_Avoid_: Hausdorff distance, point-to-plane difference.
 
-**Línea base (Baseline)**:
-Distancia espacial euclídea entre los centros ópticos de dos cámaras; si es insuficiente o nula (rotación pura), la triangulación degenera geométricamente.
-_Avoid_: Desplazamiento temporal de frames, velocidad angular.
+**Synthetic scene**:
+Virtual in-memory geometric environment generated analytically with 3D points and cameras with exact *ground truth* for deterministic, noise-free unit tests.
+_Avoid_: Prerecorded image mock, slow photorealistic render.
 
-**Varianza del Laplaciano**:
-Métrica de alta frecuencia aplicada al plano de luminancia de la imagen utilizada para medir la nitidez y descartar fotogramas afectados por desenfoque de movimiento (*motion blur*).
-_Avoid_: Filtro Sobel crudo, detección de bordes Canny.
+**Geometric invariant**:
+Formal mathematical property that a geometric estimate must satisfy exactly (e.g. orthonormality of $SO(3)$ matrices, positive depth by cheirality or the epipolar constraint) to be considered valid.
+_Avoid_: Empirical magic threshold, fuzzy visual regression test.
 
-**Reconstrucción 3D cruda**:
-Nube de puntos tridimensional obtenida directamente del motor de reconstrucción tras descartar el fondo y valores atípicos, entregada sin algoritmos de densificación artificial ni reducción/diezmado de puntos.
-_Avoid_: Nube reducida, nube post-procesada semánticamente.
+**Tracer bullet**:
+Minimal end-to-end working implementation that connects all layers of the architecture (ingestion, estimation and export to disk) to verify interfaces and data flow early.
+_Avoid_: Throwaway prototype, partial mock or stub.
 
-**Trayectoria orbital**:
-Movimiento continuo de la cámara describiendo una órbita suave alrededor del objeto estático, generando la línea base y paralaje requeridos para la triangulación monocular.
-_Avoid_: Mesa giratoria, captura con cámara fija.
+**Two-view reconstruction**:
+Estimation of the relative pose and initial 3D triangulation computed from exactly two keyframes through decomposition of the essential matrix.
+_Avoid_: Incremental multi-view SfM, rectified stereo.
 
+**Baseline**:
+Euclidean spatial distance between the optical centers of two cameras; if insufficient or zero (pure rotation), triangulation degenerates geometrically.
+_Avoid_: Temporal frame offset, angular velocity.
+
+**Laplacian variance**:
+High-frequency metric applied to the luminance plane of the image, used to measure sharpness and discard frames affected by *motion blur*.
+_Avoid_: Raw Sobel filter, Canny edge detection.
+
+**Raw 3D reconstruction**:
+Three-dimensional point cloud obtained directly from the reconstruction engine after discarding the background and outliers, delivered without artificial densification algorithms or point reduction/decimation.
+_Avoid_: Reduced cloud, semantically post-processed cloud.
+
+**Orbital trajectory**:
+Continuous relative motion between camera and object in which the camera describes, in the object frame, a smooth orbit around it. It can be achieved by moving the camera or by rotating the object in front of a fixed camera, as long as the static scene stays outside the foreground mask.
+_Avoid_: Panoramic sweep (pure rotation), capture with a static background inside the mask.

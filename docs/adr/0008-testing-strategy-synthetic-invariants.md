@@ -1,9 +1,9 @@
-# Estrategia de testing: generadores sintéticos parametrizados y verificación de invariantes
+# Testing strategy: parameterized synthetic generators and invariant verification
 
-Decidimos que las pruebas de algoritmos de visión y reconstrucción en el repositorio se fundamentarán en generadores de escenas sintéticas en memoria y en la aserción de invariantes geométricos rigurosos, evitando depender de datos reales no controlados o valores mágicos frágiles.
+We decided that tests of vision and reconstruction algorithms in the repository will be based on in-memory synthetic scene generators and on the assertion of rigorous geometric invariants, avoiding dependence on uncontrolled real data or brittle magic values.
 
-1. **Generador sintético en memoria**: Se construye un fixture central que proyecta puntos 3D conocidos en cámaras virtuales con intrínsecos y extrínsecos exactos. Permite evaluar casos puros (ruido cero) y añadir de forma parametrizada ruido gaussiano en píxeles y valores atípicos (*outliers*) para estresar el estimador RANSAC. Los tests se ejecutan en milisegundos sin acceso a disco.
-2. **Aserción de invariantes**: Cada componente se valida mediante propiedades matemáticas universales:
-   - Ortonormalidad y determinante unitario en matrices de rotación ($R^T R = I, \det(R) = +1$).
-   - Quiralidad estricta (puntos triangulados estrictamente delante de ambas cámaras, $Z > 0$).
-   - Restricción epipolar ($\hat{x}_2^T E \hat{x}_1 = 0$) y decrecimiento monótono de la función de coste en Bundle Adjustment.
+1. **In-memory synthetic generator**: A central fixture is built that projects known 3D points into virtual cameras with exact intrinsics and extrinsics. It allows evaluating pure cases (zero noise) and adding, in a parameterized way, Gaussian pixel noise and outliers to stress the RANSAC estimator. Tests run in milliseconds without disk access.
+2. **Invariant assertion**: Each component is validated through universal mathematical properties:
+   - Orthonormality and unit determinant of rotation matrices ($R^T R = I, \det(R) = +1$).
+   - Strict chirality (triangulated points strictly in front of both cameras, $Z > 0$).
+   - Epipolar constraint ($\hat{x}_2^T E \hat{x}_1 = 0$) and monotonic decrease of the cost function in Bundle Adjustment.

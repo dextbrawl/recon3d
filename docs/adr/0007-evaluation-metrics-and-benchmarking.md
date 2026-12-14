@@ -1,7 +1,7 @@
-# Métricas de evaluación intrínseca y comparación con COLMAP vía Sim(3)
+# Intrinsic evaluation metrics and comparison with COLMAP via Sim(3)
 
-Decidimos establecer un conjunto canónico de métricas objetivas para validar el pipeline de reconstrucción y permitir su comparación directa contra COLMAP o secuencias sintéticas con *ground truth*:
+We decided to establish a canonical set of objective metrics to validate the reconstruction pipeline and allow its direct comparison against COLMAP or synthetic sequences with *ground truth*:
 
-1. **Métricas intrínsecas**: Se adopta el error de reproyección (RMSE global $< 1.5$ píxeles y mediana $< 1.0$ píxel) junto con la tasa de registro de cámaras ($> 85\%$) y la longitud media de pistas de visibilidad ($\ge 3$ vistas por punto).
-2. **Comparación extrínseca**: Al existir ambigüedad global monocular de rotación, traslación y escala (*gauge freedom*), se establece como requisito previo e ineludible la alineación de similitud Sim(3) de 7 DoF mediante el algoritmo de Umeyama sobre las posiciones de los centros ópticos de cámara ($C_i = -R_i^T t_i$).
-3. **Métricas de referencia**: Tras la alineación Sim(3), la fidelidad de la trayectoria se evalúa con el Error Absoluto de Trayectoria (ATE) y el error angular de rotación geodésica. La coherencia geométrica de la nube de puntos se evalúa mediante la Distancia de Chamfer simétrica, garantizando comparaciones justas independientemente de diferencias de densidad entre métodos.
+1. **Intrinsic metrics**: Reprojection error is adopted (global RMSE $< 1.5$ pixels and median $< 1.0$ pixel) together with the camera registration rate ($> 85\%$) and the mean length of visibility tracks ($\ge 3$ views per point).
+2. **Extrinsic comparison**: Since monocular reconstruction has a global ambiguity in rotation, translation and scale (*gauge freedom*), a 7-DoF Sim(3) similarity alignment using the Umeyama algorithm over the camera optical center positions ($C_i = -R_i^T t_i$) is established as a mandatory prerequisite.
+3. **Reference metrics**: After the Sim(3) alignment, trajectory fidelity is evaluated with the Absolute Trajectory Error (ATE) and the geodesic rotation angular error. The geometric consistency of the point cloud is evaluated with the symmetric Chamfer Distance, ensuring fair comparisons regardless of density differences between methods.

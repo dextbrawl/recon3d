@@ -1,12 +1,12 @@
-# Primera rebanada vertical: reconstrucción bi-vista calibrada extremo a extremo
+# First vertical slice: end-to-end calibrated two-view reconstruction
 
-Decidimos que el primer hito de implementación funcional (*tracer bullet*) consistirá en una reconstrucción calibrada de dos vistas (2 fotogramas clave), atravesando todas las capas del sistema desde la ingesta hasta la exportación de un archivo `.ply`.
+We decided that the first functional implementation milestone (*tracer bullet*) will consist of a calibrated two-view reconstruction (2 keyframes), going through all layers of the system from ingestion to exporting a `.ply` file.
 
-En lugar de posponer la verificación integral hasta tener el motor SfM incremental completo de $N$ vistas con PnP y Bundle Adjustment global, la rebanada bi-vista valida tempranamente:
-1. Ingesta de fotogramas desdistorsionados con máscaras 2D.
-2. Extracción SIFT enmascarada y emparejamiento con *ratio test* de Lowe.
-3. Estimación robusta de la matriz esencial $E$ con RANSAC y descomposición con desambiguación de quiralidad (`recoverPose`).
-4. Triangulación de coordenadas 3D, muestreo de color RGB y cálculo de error de reproyección.
-5. Exportación de la nube resultante en formato PLY legible por visores 3D.
+Instead of postponing end-to-end verification until the full incremental $N$-view SfM engine with PnP and global Bundle Adjustment is ready, the two-view slice validates early:
+1. Ingestion of undistorted frames with 2D masks.
+2. Masked SIFT extraction and matching with Lowe's *ratio test*.
+3. Robust estimation of the essential matrix $E$ with RANSAC and decomposition with chirality disambiguation (`recoverPose`).
+4. Triangulation of 3D coordinates, RGB color sampling and reprojection error computation.
+5. Export of the resulting cloud in a PLY format readable by 3D viewers.
 
-Esta base verificada servirá como ancla para iterar incrementalmente en las siguientes rebanadas.
+This verified foundation will serve as an anchor to iterate incrementally on the following slices.

@@ -1,10 +1,12 @@
 [project]
 name = "recon3d"
 version = "0.1.0"
-description = "Add your description here"
+description = "Reconstrucción 3D monocular clásica (SfM con OpenCV) de un objeto a partir de vídeo, con exportación de la nube de puntos a PLY/NPZ"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [
-    { email = "dextbrawl@gmail.com" }
+    { name = "Nicolás Sánchez Álvarez", email = "dextbrawl@gmail.com" }
 ]
 requires-python = ">=3.12"
 dependencies = [
