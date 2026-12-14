@@ -79,24 +79,24 @@ def main() -> int:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawTextHelpFormatter
     )
-    parser.add_argument("video", type=Path, help="Vídeo orbital del objeto")
+    parser.add_argument("video", type=Path, help="Orbital video of the object")
     parser.add_argument("--calibration", type=Path, default=Path("data/calibration.json"))
     seg = parser.add_mutually_exclusive_group()
-    seg.add_argument("--hsv-bg", type=parse_hsv_range, help="Rango HSV del FONDO (ver ingest)")
-    seg.add_argument("--grabcut", type=lambda t: parse_ints(t, 4), help="Caja x,y,ancho,alto")
-    parser.add_argument("--stride", type=int, default=5, help="Usar 1 de cada N fotogramas")
+    seg.add_argument("--hsv-bg", type=parse_hsv_range, help="BACKGROUND HSV range (see ingest)")
+    seg.add_argument("--grabcut", type=lambda t: parse_ints(t, 4), help="Box x,y,width,height")
+    parser.add_argument("--stride", type=int, default=5, help="Use 1 out of every N frames")
     parser.add_argument("--max-frames", type=int, default=150)
     parser.add_argument("--blur-threshold", type=float, default=DEFAULT_BLUR_THRESHOLD)
-    parser.add_argument("--min-flow", type=float, default=5.0, help="Paralaje mínimo (px)")
-    parser.add_argument("--ratio", type=float, default=0.75, help="Ratio de Lowe")
+    parser.add_argument("--min-flow", type=float, default=5.0, help="Minimum parallax (px)")
+    parser.add_argument("--ratio", type=float, default=0.75, help="Lowe ratio")
     parser.add_argument("--output", type=Path, default=Path("output/reconstruction"))
-    parser.add_argument("--view", action="store_true", help="Abrir la nube en Open3D al final")
+    parser.add_argument("--view", action="store_true", help="Open the cloud in Open3D at the end")
     args = parser.parse_args()
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 
     if not args.calibration.is_file():
-        print(f"ERROR: no existe {args.calibration}. Calibra primero (README).")
+        print(f"ERROR: {args.calibration} does not exist. Calibrate first (see README).")
         return 1
     calibration = load_calibration(args.calibration)
 
@@ -114,27 +114,27 @@ def main() -> int:
     except (ResolutionMismatchError, FileNotFoundError, ValueError) as exc:
         print(f"ERROR: {exc}")
         return 1
-    print(f"Fotogramas: {len(frames)} leídos, {len(sharp)} nítidos, {len(keyframes)} clave.")
+    print(f"Frames: {len(frames)} read, {len(sharp)} sharp, {len(keyframes)} keyframes.")
 
     try:
         output = reconstruct(keyframes, args.output, ReconstructionConfig(ratio=args.ratio))
     except (InsufficientMatchesError, ValueError, RuntimeError) as exc:
-        print(f"ERROR en la reconstrucción: {exc}")
-        print("Pistas: más textura en el objeto, objeto más grande en el encuadre, máscara.")
+        print(f"ERROR in the reconstruction: {exc}")
+        print("Hints: more texture on the object, a larger object in the frame, a better mask.")
         return 1
 
     result, report = output.result, output.ba_report
-    print(f"Vistas registradas: {len(output.registered)} de {len(keyframes)}")
-    print(f"Puntos finales:     {len(result.points)}")
-    print(f"Reproyección (BA):  RMSE {report.initial_rmse:.3f} -> {report.final_rmse:.3f} px")
+    print(f"Registered views:  {len(output.registered)} of {len(keyframes)}")
+    print(f"Final points:      {len(result.points)}")
+    print(f"Reprojection (BA): RMSE {report.initial_rmse:.3f} -> {report.final_rmse:.3f} px")
     for path in output.files.values():
-        print(f"Exportado:          {path}")
+        print(f"Exported:          {path}")
 
     if args.view:
         import open3d as o3d
 
         cloud = o3d.io.read_point_cloud(str(output.files["reconstruction.ply"]))
-        o3d.visualization.draw_geometries([cloud], window_name="recon3d - reconstrucción")
+        o3d.visualization.draw_geometries([cloud], window_name="recon3d - reconstruction")
     return 0
 
 

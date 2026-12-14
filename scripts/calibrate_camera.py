@@ -6,7 +6,7 @@ Usage:
     uv run python scripts/calibrate_camera.py data/calibration.mp4 --frames 40 --pattern 9x6 \
         --square-size 25 --output data/calibration.json --debug-dir output/calibration_debug
 
-See README.md ("Tutorial: calibrar la cámara") for how to print the board and take the photos.
+See README.md ("Tutorial: calibrate the camera") for how to print the board and take the photos.
 """
 
 import argparse
@@ -33,8 +33,8 @@ def images_from_folder(folder: Path):
     """Yields (name, BGR image or None) for every JPG/PNG/... in the folder, sorted by name."""
     unsupported = [p.name for p in folder.iterdir() if p.suffix.lower() in UNSUPPORTED_SUFFIXES]
     if unsupported:
-        print(f"AVISO: se ignoran {len(unsupported)} fichero(s) en formato no soportado por OpenCV")
-        print(f"       (p. ej. {unsupported[0]}). Conviértelos a JPG o PNG.")
+        print(f"WARNING: ignoring {len(unsupported)} file(s) in a format OpenCV does not support")
+        print(f"       (e.g. {unsupported[0]}). Convert them to JPG or PNG.")
     for path in sorted(p for p in folder.iterdir() if p.suffix.lower() in IMAGE_SUFFIXES):
         yield path.stem, cv2.imread(str(path))
 
@@ -44,9 +44,9 @@ def images_from_video(video: Path, num_frames: int):
     capture = cv2.VideoCapture(str(video))
     total = int(capture.get(cv2.CAP_PROP_FRAME_COUNT))
     if not capture.isOpened() or total <= 0:
-        print(f"ERROR: OpenCV no puede leer el vídeo {video}")
+        print(f"ERROR: OpenCV cannot read the video {video}")
         return
-    print(f"Vídeo de {total} fotogramas; se analizan {min(num_frames, total)} repartidos.")
+    print(f"Video with {total} frames; analysing {min(num_frames, total)} evenly spread.")
     for index in np.linspace(0, total - 1, min(num_frames, total)).astype(int):
         capture.set(cv2.CAP_PROP_POS_FRAMES, int(index))
         ok, frame = capture.read()
@@ -65,10 +65,10 @@ def parse_pattern(text: str) -> tuple[int, int]:
 
 def quality_verdict(rmse: float) -> str:
     if rmse < 0.5:
-        return "EXCELENTE (< 0.5 px)"
+        return "EXCELLENT (< 0.5 px)"
     if rmse < 1.0:
-        return "ACEPTABLE (< 1.0 px). Puedes mejorar con fotos más nítidas y variadas"
-    return "MALA (>= 1.0 px). Repite las fotos: revisa desenfoque, tablero no plano o zoom"
+        return "ACCEPTABLE (< 1.0 px). Sharper, more varied photos would improve it"
+    return "POOR (>= 1.0 px). Retake the photos: check for blur, a non-flat board or zoom"
 
 
 def main() -> int:
@@ -76,35 +76,35 @@ def main() -> int:
         description=__doc__, formatter_class=argparse.RawTextHelpFormatter
     )
     parser.add_argument(
-        "source", type=Path, help="Carpeta con fotos del tablero o vídeo del tablero (.mp4/.mov)"
+        "source", type=Path, help="Folder of chessboard photos, or a chessboard video (.mp4/.mov)"
     )
     parser.add_argument(
         "--frames",
         type=int,
         default=40,
-        help="Solo para vídeo: fotogramas repartidos a analizar (por defecto 40)",
+        help="Video only: number of evenly spread frames to analyse (default 40)",
     )
     parser.add_argument(
         "--pattern",
         type=parse_pattern,
         default=(9, 6),
-        help="Esquinas INTERIORES columnas x filas (por defecto 9x6 = tablero de 10x7 casillas)",
+        help="INNER corners columns x rows (default 9x6 = a 10x7-square board)",
     )
     parser.add_argument(
         "--square-size",
         type=float,
         default=25.0,
-        help="Lado de una casilla medido en el papel impreso, en mm (por defecto 25). "
-        "No cambia K ni D; solo documenta la escala del tablero.",
+        help="Side of one square measured on the printed paper, in mm (default 25). "
+        "Does not change K or D; it only documents the board scale.",
     )
     parser.add_argument(
-        "--output", type=Path, default=Path("data/calibration.json"), help="JSON de salida"
+        "--output", type=Path, default=Path("data/calibration.json"), help="Output JSON"
     )
     parser.add_argument(
         "--debug-dir",
         type=Path,
         default=None,
-        help="Si se indica, guarda cada foto con las esquinas detectadas dibujadas",
+        help="If given, saves each photo with the detected corners drawn",
     )
     args = parser.parse_args()
 
@@ -113,7 +113,7 @@ def main() -> int:
     elif args.source.is_file():
         views = images_from_video(args.source, args.frames)
     else:
-        print(f"ERROR: no existe {args.source}")
+        print(f"ERROR: {args.source} does not exist")
         return 1
 
     if args.debug_dir:
@@ -122,7 +122,7 @@ def main() -> int:
     template = board_object_points(args.pattern, args.square_size)
     object_points, image_points, sizes = [], [], {}
     num_seen = 0
-    print(f"Buscando un patrón de {args.pattern[0]}x{args.pattern[1]} esquinas interiores:")
+    print(f"Looking for a {args.pattern[0]}x{args.pattern[1]} inner-corner pattern:")
     for name, image in views:
         num_seen += 1
         if image is None:
@@ -131,7 +131,7 @@ def main() -> int:
         size = (image.shape[1], image.shape[0])
         corners = detect_chessboard_corners(image, args.pattern)
         if corners is None:
-            print(f"  [descarta]  {name}  ({size[0]}x{size[1]}): tablero no encontrado")
+            print(f"  [discard]  {name}  ({size[0]}x{size[1]}): board not found")
             continue
         print(f"  [ok]        {name}  ({size[0]}x{size[1]})")
         object_points.append(template)
@@ -145,46 +145,46 @@ def main() -> int:
             cv2.imwrite(str(args.debug_dir / f"{name}_corners.jpg"), drawn)
 
     if num_seen == 0:
-        print(f"ERROR: no hay imágenes JPG/PNG ni fotogramas legibles en {args.source}")
+        print(f"ERROR: no JPG/PNG images or readable frames in {args.source}")
         return 1
 
     if len(sizes) > 1:
-        print("ERROR: las fotos tienen resoluciones distintas; todas deben ser iguales:")
+        print("ERROR: the photos have different resolutions; they must all match:")
         for (w, h), names in sizes.items():
             print(f"  {w}x{h}: {len(names)} fotos (p. ej. {names[0]})")
         return 1
     if not sizes:
-        print("ERROR: no se detectó el tablero en ninguna foto. ¿Es correcto --pattern?")
-        print("       Recuerda: se cuentan las esquinas INTERIORES, no las casillas.")
+        print("ERROR: the board was not detected in any photo. Is --pattern correct?")
+        print("       Remember: count the INNER corners, not the squares.")
         return 1
 
     image_size = next(iter(sizes))
     try:
         result = calibrate_from_correspondences(object_points, image_points, image_size)
     except CalibrationError:
-        print(f"ERROR: solo {len(object_points)} fotos válidas; hacen falta al menos {MIN_VIEWS}")
-        print("       (se recomiendan 15-20).")
+        print(f"ERROR: only {len(object_points)} valid photos; at least {MIN_VIEWS} are needed")
+        print("       (15-20 recommended).")
         return 1
 
     K, D = result.K, result.D
     fov_h = np.degrees(2.0 * np.arctan(image_size[0] / (2.0 * K[0, 0])))
     np.set_printoptions(precision=4, suppress=True)
     print()
-    print(f"Fotos usadas:      {result.num_views_used} de {num_seen}")
-    print(f"Resolución:        {image_size[0]}x{image_size[1]} px (usa ESTA misma en el vídeo)")
-    print(f"Focales fx, fy:    {K[0, 0]:.2f}, {K[1, 1]:.2f} px")
-    print(f"Punto principal:   {K[0, 2]:.2f}, {K[1, 2]:.2f} px")
-    print(f"Campo de visión:   {fov_h:.1f} grados en horizontal")
-    print(f"Distorsión D:      {D}  (k1, k2, p1, p2, k3)")
+    print(f"Photos used:       {result.num_views_used} of {num_seen}")
+    print(f"Resolution:        {image_size[0]}x{image_size[1]} px (use THIS one for the video)")
+    print(f"Focal fx, fy:      {K[0, 0]:.2f}, {K[1, 1]:.2f} px")
+    print(f"Principal point:   {K[0, 2]:.2f}, {K[1, 2]:.2f} px")
+    print(f"Field of view:     {fov_h:.1f} degrees horizontal")
+    print(f"Distortion D:     {D}  (k1, k2, p1, p2, k3)")
     print(f"Error RMSE:        {result.rmse:.3f} px -> {quality_verdict(result.rmse)}")
     if result.num_views_used < 10:
-        print("AVISO: con menos de 10 fotos válidas la calibración es poco fiable.")
+        print("WARNING: with fewer than 10 valid photos the calibration is unreliable.")
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
     save_calibration(result, args.output)
-    print(f"\nCalibración guardada en {args.output}")
+    print(f"\nCalibration saved to {args.output}")
     if args.debug_dir:
-        print(f"Fotos con esquinas dibujadas en {args.debug_dir}/")
+        print(f"Photos with corners drawn in {args.debug_dir}/")
     return 0
 
 

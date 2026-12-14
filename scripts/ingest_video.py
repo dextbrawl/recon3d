@@ -58,30 +58,30 @@ def main() -> int:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawTextHelpFormatter
     )
-    parser.add_argument("video", type=Path, help="Vídeo orbital del objeto")
+    parser.add_argument("video", type=Path, help="Orbital video of the object")
     parser.add_argument("--calibration", type=Path, default=Path("data/calibration.json"))
     seg = parser.add_mutually_exclusive_group()
     seg.add_argument(
         "--hsv-bg",
         type=parse_hsv_range,
-        help="Rango HSV del FONDO 'h,s,v:h,s,v' (H en 0..179). Todo lo demás es objeto",
+        help="HSV range of the BACKGROUND 'h,s,v:h,s,v' (H in 0..179). Everything else is object",
     )
     seg.add_argument(
         "--grabcut",
         type=lambda t: parse_ints(t, 4),
-        help="Caja x,y,ancho,alto que encierra el objeto en TODOS los fotogramas",
+        help="Box x,y,width,height enclosing the object in ALL frames",
     )
-    parser.add_argument("--stride", type=int, default=5, help="Usar 1 de cada N fotogramas")
+    parser.add_argument("--stride", type=int, default=5, help="Use 1 out of every N frames")
     parser.add_argument("--max-frames", type=int, default=150)
     parser.add_argument("--blur-threshold", type=float, default=DEFAULT_BLUR_THRESHOLD)
-    parser.add_argument("--min-flow", type=float, default=5.0, help="Paralaje mínimo (px)")
+    parser.add_argument("--min-flow", type=float, default=5.0, help="Minimum parallax (px)")
     parser.add_argument("--output", type=Path, default=Path("output/ingest"))
     args = parser.parse_args()
 
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(message)s")
 
     if not args.calibration.is_file():
-        print(f"ERROR: no existe {args.calibration}. Calibra primero (README).")
+        print(f"ERROR: {args.calibration} does not exist. Calibrate first (see README).")
         return 1
     calibration = load_calibration(args.calibration)
 
@@ -105,13 +105,13 @@ def main() -> int:
     except (ResolutionMismatchError, FileNotFoundError, ValueError) as exc:
         print(f"ERROR: {exc}")
         return 1
-    print(f"Leídos {len(frames)} fotogramas (stride {args.stride}).")
+    print(f"Read {len(frames)} frames (stride {args.stride}).")
 
     # Sharpness depends on resolution and texture: look at these values to tune the threshold.
     scores = [laplacian_variance(f.image, f.mask) for f in frames]
-    print("Nitidez (varianza del Laplaciano dentro de la máscara) por fotograma del vídeo:")
+    print("Sharpness (variance of the Laplacian inside the mask) per video frame:")
     for f, score in zip(frames, scores, strict=True):
-        verdict = "ok" if score >= args.blur_threshold else "BORROSO, se descarta"
+        verdict = "ok" if score >= args.blur_threshold else "BLURRY, discarded"
         print(f"  #{f.index:05d}  {score:10.1f}  {verdict}")
     sharp = [
         frames[i]
@@ -119,9 +119,7 @@ def main() -> int:
             [f.image for f in frames], args.blur_threshold, masks=[f.mask for f in frames]
         )
     ]
-    print(
-        f"Nítidos: {len(sharp)} de {len(frames)} (umbral --blur-threshold {args.blur_threshold})."
-    )
+    print(f"Sharp: {len(sharp)} of {len(frames)} (--blur-threshold {args.blur_threshold}).")
 
     picked = select_keyframes(
         [f.image for f in sharp],
@@ -130,14 +128,14 @@ def main() -> int:
         masks=[f.mask for f in sharp],
     )
     keyframes = [sharp[i] for i in picked]
-    print(f"Fotogramas clave: {len(keyframes)}.")
+    print(f"Keyframes: {len(keyframes)}.")
 
     args.output.mkdir(parents=True, exist_ok=True)
     for kf in keyframes:
         cv2.imwrite(str(args.output / f"frame_{kf.index:05d}.png"), kf.image)
         cv2.imwrite(str(args.output / f"frame_{kf.index:05d}_mask.png"), overlay(kf.image, kf.mask))
-        print(f"  #{kf.index:05d}  objeto = {100 * kf.mask.mean():5.1f} % de la imagen")
-    print(f"Guardado en {args.output}/ . Revisa que las máscaras recorten bien el objeto.")
+        print(f"  #{kf.index:05d}  object = {100 * kf.mask.mean():5.1f} % of the image")
+    print(f"Saved to {args.output}/ . Check that the masks cut out the object cleanly.")
     return 0
 
 

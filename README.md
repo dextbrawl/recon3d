@@ -184,17 +184,17 @@ Example output:
 
 ```
   [ok]        frame_00123  (1920x1080)
-  [descarta]  frame_00456  (1920x1080): tablero no encontrado
+  [discard]  frame_00456  (1920x1080): board not found
 ...
-Fotos usadas:      34 de 40
-Resolución:        1920x1080 px (usa ESTA misma en el vídeo)
-Focales fx, fy:    1450.12, 1449.87 px
-Punto principal:   958.40, 541.10 px
-Campo de visión:   67.0 grados en horizontal
-Distorsión D:      [ 0.12 -0.31  0.    0.    0.25]  (k1, k2, p1, p2, k3)
-Error RMSE:        0.312 px -> EXCELENTE (< 0.5 px)
+Photos used:       34 of 40
+Resolution:        1920x1080 px (use THIS one for the video)
+Focal fx, fy:      1450.12, 1449.87 px
+Principal point:   958.40, 541.10 px
+Field of view:     67.0 degrees horizontal
+Distortion D:     [ 0.12 -0.31  0.    0.    0.25]  (k1, k2, p1, p2, k3)
+Error RMSE:        0.312 px -> EXCELLENT (< 0.5 px)
 
-Calibración guardada en data/calibration.json
+Calibration saved to data/calibration.json
 ```
 
 ### 5. Is the calibration good?

@@ -79,13 +79,13 @@ def test_summarize_run_builds_a_row_from_pipeline_output():
 
 def test_failed_run_has_no_reconstruction_metrics():
     row = summarize_run(
-        "vacío",
+        "empty",
         None,
         frames_read=10,
         frames_sharp=0,
         num_keyframes=0,
         seconds=1.0,
-        error="sin fotogramas",
+        error="no frames",
     )
     assert row.registered == 0 and row.points == 0
     assert row.ba_rmse is None and row.orbit_deg is None
@@ -102,19 +102,19 @@ def test_markdown_table_has_header_and_one_line_per_row():
         seconds=42.0,
     )
     failed = summarize_run(
-        "vacío",
+        "empty",
         None,
         frames_read=10,
         frames_sharp=0,
         num_keyframes=0,
         seconds=1.0,
-        error="sin fotogramas",
+        error="no frames",
     )
 
     lines = markdown_table([ok, failed]).strip().splitlines()
 
     assert len(lines) == 4  # header, separator, two rows
-    assert lines[0].startswith("| Vídeo |")
+    assert lines[0].startswith("| Video |")
     assert set(lines[1].replace("|", "").strip()) <= {"-", ":", " "}
     assert "| libro | 150 / 120 / 10 | 8 (80 %) | 4518 | 0.27 | 105 |" in lines[2]
-    assert "vacío" in lines[3] and "sin fotogramas" in lines[3]
+    assert "empty" in lines[3] and "no frames" in lines[3]

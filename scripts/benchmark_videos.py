@@ -101,9 +101,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawTextHelpFormatter
     )
-    parser.add_argument("manifest", type=Path, help="Manifiesto JSON local (ver arriba)")
+    parser.add_argument("manifest", type=Path, help="Local JSON manifest (see above)")
     parser.add_argument("--output", type=Path, default=Path("output/benchmark"))
-    parser.add_argument("--only", nargs="+", help="Ejecutar solo estos nombres")
+    parser.add_argument("--only", nargs="+", help="Run only these names")
     args = parser.parse_args()
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
@@ -112,7 +112,7 @@ def main() -> int:
     if args.only:
         entries = [e for e in entries if e["name"] in args.only]
     if not entries:
-        print("ERROR: el manifiesto no tiene vídeos (o --only no coincide con ninguno).")
+        print("ERROR: the manifest has no videos (or --only matches none of them).")
         return 1
 
     rows = []
@@ -122,11 +122,11 @@ def main() -> int:
 
     table = markdown_table(rows)
     stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
-    report = f"# Benchmark recon3d\n\n{stamp} · revisión `{_git_revision()}`\n\n{table}"
+    report = f"# Benchmark recon3d\n\n{stamp} · revision `{_git_revision()}`\n\n{table}"
     args.output.mkdir(parents=True, exist_ok=True)
     (args.output / "results.md").write_text(report, encoding="utf-8")
     print(report)
-    print(f"Tabla escrita en {args.output / 'results.md'}")
+    print(f"Table written to {args.output / 'results.md'}")
     return 0
 
 

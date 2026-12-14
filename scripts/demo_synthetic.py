@@ -64,7 +64,7 @@ def run_clip(args) -> int:
     from recon3d.reconstruct import reconstruct
 
     if args.shape not in ("sphere", "cube"):
-        print("ERROR: --clip solo admite --shape sphere o cube")
+        print("ERROR: --clip only supports --shape sphere or cube")
         return 1
     size = 1.0 if args.shape == "sphere" else 0.8
     clip = render_synthetic_clip(shape=args.shape, size=size, num_views=args.views, seed=args.seed)
@@ -72,20 +72,20 @@ def run_clip(args) -> int:
     frames_dir.mkdir(parents=True, exist_ok=True)
     for kf in clip.keyframes:
         cv2.imwrite(str(frames_dir / f"frame_{kf.index:02d}.png"), kf.image)
-    print(f"Clip: {args.shape}, {args.views} vistas renderizadas en {frames_dir}/")
+    print(f"Clip: {args.shape}, {args.views} views rendered in {frames_dir}/")
 
     output = reconstruct(clip.keyframes, args.output)
     result, report = output.result, output.ba_report
     gt = [clip.poses[i] for i in output.registered]
     ate = absolute_trajectory_error(result.poses, gt)
     rot = rotation_error_deg(result.poses, gt, align_poses(result.poses, gt))
-    print(f"Vistas registradas: {len(output.registered)} de {args.views}")
-    print(f"Puntos finales:     {len(result.points)}")
-    print(f"Reproyección (BA):  RMSE {report.initial_rmse:.3f} -> {report.final_rmse:.3f} px")
-    print(f"ATE (tras Sim(3)):  {ate.rmse:.4f} (línea base = 1)")
-    print(f"Error de rotación:  media {rot.mean:.3f} grados")
+    print(f"Registered views:  {len(output.registered)} of {args.views}")
+    print(f"Final points:      {len(result.points)}")
+    print(f"Reprojection (BA): RMSE {report.initial_rmse:.3f} -> {report.final_rmse:.3f} px")
+    print(f"ATE (Sim(3)):      {ate.rmse:.4f} (baseline = 1)")
+    print(f"Rotation error:    mean {rot.mean:.3f} degrees")
     for path in output.files.values():
-        print(f"Exportado:          {path}")
+        print(f"Exported:          {path}")
 
     if args.no_view:
         return 0
@@ -97,8 +97,8 @@ def run_clip(args) -> int:
     geometries = [cloud] + [
         camera_frustum(pose, K, image_size, [1.0, 0.6, 0.0], depth=0.5) for pose in result.poses
     ]
-    print("\nAbriendo visor 3D (ratón: girar/zoom, tecla Q para cerrar)...")
-    o3d.visualization.draw_geometries(geometries, window_name="recon3d - clip sintético")
+    print("\nOpening 3D viewer (mouse: rotate/zoom, press Q to close)...")
+    o3d.visualization.draw_geometries(geometries, window_name="recon3d - synthetic clip")
     return 0
 
 
@@ -133,8 +133,8 @@ def main() -> int:
         0, 1, noise_std=args.noise, outlier_ratio=args.outliers, seed=args.seed
     )
     print(
-        f"Escena: {args.shape} con {args.points} puntos, ruido {args.noise} px, "
-        f"{args.outliers:.0%} de correspondencias erróneas"
+        f"Scene: {args.shape} with {args.points} points, {args.noise} px noise, "
+        f"{args.outliers:.0%} wrong correspondences"
     )
 
     raw = estimate_two_view_geometry(pts0, pts1, scene.K)
@@ -152,11 +152,11 @@ def main() -> int:
     from scipy.spatial import cKDTree
 
     dist_to_gt, _ = cKDTree(scene.points_3d).query(result.points)
-    print(f"Triangulados:      {len(raw.points)} puntos (tras RANSAC y quiralidad)")
-    print(f"Tras filtro SOR:   {len(result.points)} puntos")
-    print(f"Error de rotación: {np.degrees(np.arccos(cos_angle)):.3f} grados")
-    print(f"Error de puntos:   mediana {np.median(dist_to_gt):.4f} (unidades de línea base = 1)")
-    print(f"Reproyección:      mediana {np.median(result.errors):.3f} px")
+    print(f"Triangulated:       {len(raw.points)} points (after RANSAC and chirality)")
+    print(f"After SOR filter:   {len(result.points)} points")
+    print(f"Rotation error:     {np.degrees(np.arccos(cos_angle)):.3f} degrees")
+    print(f"Point error:        median {np.median(dist_to_gt):.4f} (baseline units = 1)")
+    print(f"Reprojection:       median {np.median(result.errors):.3f} px")
 
     args.output.mkdir(parents=True, exist_ok=True)
     for path in (
@@ -164,7 +164,7 @@ def main() -> int:
         write_npz(result, args.output / "cloud.npz"),
         write_metadata(result, args.output / "metadata.json"),
     ):
-        print(f"Exportado:         {path}")
+        print(f"Exported:          {path}")
 
     if args.no_view:
         return 0
@@ -180,8 +180,8 @@ def main() -> int:
         camera_frustum(result.poses[0], scene.K, image_size, [0.1, 0.8, 0.1]),
         camera_frustum(result.poses[1], scene.K, image_size, [1.0, 0.6, 0.0]),
     ]
-    print("\nAbriendo visor 3D (ratón: girar/zoom, tecla Q para cerrar)...")
-    o3d.visualization.draw_geometries(geometries, window_name="recon3d - demo sintética")
+    print("\nOpening 3D viewer (mouse: rotate/zoom, press Q to close)...")
+    o3d.visualization.draw_geometries(geometries, window_name="recon3d - synthetic demo")
     return 0
 
 

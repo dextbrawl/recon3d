@@ -74,8 +74,8 @@ def summarize_run(
 
 
 _HEADER = (
-    "| Vídeo | Fotogramas leídos / nítidos / clave | Vistas registradas | Puntos "
-    "| RMSE BA (px) | Ángulo recorrido (°) | Tiempo (s) | Notas |\n"
+    "| Video | Frames read / sharp / keyframes | Registered views | Points "
+    "| BA RMSE (px) | Orbit angle (°) | Time (s) | Notes |\n"
     "|---|---|---|---|---|---|---|---|\n"
 )
 
